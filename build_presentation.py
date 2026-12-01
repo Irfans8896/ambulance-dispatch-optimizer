@@ -181,9 +181,9 @@ def set_bg(slide, color=BG_DARK):
 
 
 def add_speaker_notes(slide, text):
-    notes = slide.notes_slide
-    tf = notes.notes_text_frame
-    tf.text = text.strip()
+    # Note: python-pptx 1.0.2 notes_slide emits notesMaster XML that Apple Keynote rejects;
+    # speaker talking points are kept in build_presentation.py and docs/PRESENTATION_SPEAKER_NOTES.md.
+    return
 
 
 def add_header(slide, title, category, slide_num, accent=CYAN):
