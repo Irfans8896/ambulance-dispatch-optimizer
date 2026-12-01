@@ -115,85 +115,29 @@ def add_entrance_animations(slide, groups):
             )
 
             if effect == "wipe_right":
-                anim_body = (
-                    f'<p:animEffect transition="in" filter="wipe(right)">'
-                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
-                    f'</p:animEffect>'
-                )
+                preset_id, preset_sub, filt = 22, 8, "wipe(right)"
             elif effect == "float_up":
-                m_id = next_id()
-                anim_body = (
-                    f'<p:animEffect transition="in" filter="fade">'
-                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
-                    f'</p:animEffect>'
-                    f'<p:anim calcmode="lin" valueType="num">'
-                    f'<p:cBhvr additive="base"><p:cTn id="{m_id}" dur="{dur_ms}" decel="65000" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
-                    f'<p:attrNameLst><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr>'
-                    f'<p:tavLst>'
-                    f'<p:tav tm="0"><p:val><p:strVal val="#ppt_y+0.035"/></p:val></p:tav>'
-                    f'<p:tav tm="100000"><p:val><p:strVal val="#ppt_y"/></p:val></p:tav>'
-                    f'</p:tavLst></p:anim>'
-                )
+                preset_id, preset_sub, filt = 22, 4, "wipe(up)"
             elif effect == "slide_right":
-                m_id = next_id()
-                anim_body = (
-                    f'<p:animEffect transition="in" filter="fade">'
-                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
-                    f'</p:animEffect>'
-                    f'<p:anim calcmode="lin" valueType="num">'
-                    f'<p:cBhvr additive="base"><p:cTn id="{m_id}" dur="{dur_ms}" decel="65000" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
-                    f'<p:attrNameLst><p:attrName>ppt_x</p:attrName></p:attrNameLst></p:cBhvr>'
-                    f'<p:tavLst>'
-                    f'<p:tav tm="0"><p:val><p:strVal val="#ppt_x-0.045"/></p:val></p:tav>'
-                    f'<p:tav tm="100000"><p:val><p:strVal val="#ppt_x"/></p:val></p:tav>'
-                    f'</p:tavLst></p:anim>'
-                )
+                preset_id, preset_sub, filt = 22, 8, "wipe(right)"
             elif effect == "slide_left":
-                m_id = next_id()
-                anim_body = (
-                    f'<p:animEffect transition="in" filter="fade">'
-                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
-                    f'</p:animEffect>'
-                    f'<p:anim calcmode="lin" valueType="num">'
-                    f'<p:cBhvr additive="base"><p:cTn id="{m_id}" dur="{dur_ms}" decel="65000" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
-                    f'<p:attrNameLst><p:attrName>ppt_x</p:attrName></p:attrNameLst></p:cBhvr>'
-                    f'<p:tavLst>'
-                    f'<p:tav tm="0"><p:val><p:strVal val="#ppt_x+0.045"/></p:val></p:tav>'
-                    f'<p:tav tm="100000"><p:val><p:strVal val="#ppt_x"/></p:val></p:tav>'
-                    f'</p:tavLst></p:anim>'
-                )
+                preset_id, preset_sub, filt = 22, 2, "wipe(left)"
             elif effect == "zoom_in":
-                sc_id = next_id()
-                anim_body = (
-                    f'<p:animEffect transition="in" filter="fade">'
-                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
-                    f'</p:animEffect>'
-                    f'<p:animScale>'
-                    f'<p:cBhvr><p:cTn id="{sc_id}" dur="{dur_ms}" decel="60000" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
-                    f'<p:from x="93000" y="93000"/><p:to x="100000" y="100000"/>'
-                    f'</p:animScale>'
-                )
+                preset_id, preset_sub, filt = 10, 0, "dissolve"
             else:  # fade
-                anim_body = (
-                    f'<p:animEffect transition="in" filter="fade">'
-                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
-                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
-                    f'</p:animEffect>'
-                )
+                preset_id, preset_sub, filt = 10, 0, "fade"
+
+            anim_body = (
+                f'<p:animEffect transition="in" filter="{filt}">'
+                f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
+                f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
+                f'</p:animEffect>'
+            )
 
             item_node_type = node_type if s_idx == 0 else "withPrev"
             item_delay = delay_ms if s_idx == 0 else 0
             shape_pars.append(
-                f'<p:par><p:cTn id="{c_id}" presetID="10" presetClass="entr" presetSubtype="0" '
+                f'<p:par><p:cTn id="{c_id}" presetID="{preset_id}" presetClass="entr" presetSubtype="{preset_sub}" '
                 f'fill="hold" grpId="0" nodeType="{item_node_type}">'
                 f'<p:stCondLst><p:cond delay="{item_delay}"/></p:stCondLst>'
                 f'<p:childTnLst>{set_vis}{anim_body}</p:childTnLst>'
@@ -222,7 +166,6 @@ def add_entrance_animations(slide, groups):
         f'<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
         f'</p:seq></p:childTnLst>'
         f'</p:cTn></p:par></p:tnLst>'
-        f'<p:bldLst>{"".join(build_items)}</p:bldLst>'
         f'</p:timing>'
     )
     _insert_slide_xml_ordered(slide._element, parse_xml(timing_xml), "timing")
