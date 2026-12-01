@@ -1,1341 +1,1329 @@
 import os
-import sys
-from pptx import Presentation
-from pptx.util import Inches, Pt
-from pptx.dml.color import RGBColor
-from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-from pptx.enum.shapes import MSO_SHAPE
 from PIL import Image
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.oxml import parse_xml
+from pptx.oxml.ns import nsdecls
+from pptx.util import Inches, Pt
 
+# =============================================================================
+# THEME: MIDNIGHT EMERGENCY COMMAND (Modern Dark Slate + Cyan / Coral / Emerald)
+# =============================================================================
+BG_DARK = RGBColor(11, 17, 32)         # #0B1120 Deep Midnight Navy
+BG_ELEVATED = RGBColor(19, 28, 49)     # #131C31 Elevated Card Surface
+BG_SUBCARD = RGBColor(26, 38, 64)      # #1A2640 Inner Pill / Subcard
+BORDER_SUBTLE = RGBColor(38, 53, 82)   # #263552 Crisp Dark Border
+BORDER_GLOW = RGBColor(56, 189, 248)   # #38BDF8 Cyan Highlight Border
+
+TEXT_WHITE = RGBColor(248, 250, 252)   # #F8FAFC Primary Heading
+TEXT_BODY = RGBColor(226, 232, 240)    # #E2E8F0 Clean Readable Body
+TEXT_MUTED = RGBColor(148, 163, 184)   # #94A3B8 Captions & Labels
+
+CYAN = RGBColor(56, 189, 248)          # #38BDF8 Routing & System
+BLUE = RGBColor(59, 130, 246)          # #3B82F6 Core Accent
+CORAL = RGBColor(244, 63, 94)          # #F43F5E Emergency & Closures
+EMERALD = RGBColor(16, 185, 129)       # #10B981 Success & Verified
+AMBER = RGBColor(245, 158, 11)         # #F59E0B Weather & Alerts
+VIOLET = RGBColor(167, 139, 250)       # #A78BFA AI & Clustering
+
+FONT_HEAD = "Avenir Next"
+FONT_BODY = "Avenir Next"
+
+
+# =============================================================================
+# OPENXML TRANSITIONS & SMOOTH ENTRANCE ANIMATIONS
+# =============================================================================
+def _insert_slide_xml_ordered(slide_elm, new_elm, tag_name):
+    """Insert <p:transition> or <p:timing> in ECMA-376 CT_Slide order:
+    cSld -> clrMapOvr -> transition -> timing -> extLst
+    """
+    for existing in list(slide_elm):
+        if existing.tag.endswith(f"}}{tag_name}"):
+            slide_elm.remove(existing)
+
+    after_tags = ["cSld", "clrMapOvr"]
+    if tag_name == "timing":
+        after_tags.append("transition")
+
+    insert_idx = 0
+    for idx, child in enumerate(list(slide_elm)):
+        local = child.tag.split("}")[-1]
+        if local in after_tags:
+            insert_idx = idx + 1
+    slide_elm.insert(insert_idx, new_elm)
+
+
+def add_slide_transition(slide, style="fade"):
+    """Attach a smooth native PowerPoint transition to the slide."""
+    if style == "push_left":
+        inner = '<p:push dir="l"/>'
+    elif style == "wipe_right":
+        inner = '<p:wipe dir="r"/>'
+    elif style == "cover_left":
+        inner = '<p:cover dir="l"/>'
+    else:
+        inner = '<p:fade thruBlk="0"/>'
+
+    xml = f'<p:transition {nsdecls("p")} spd="med">{inner}</p:transition>'
+    _insert_slide_xml_ordered(slide._element, parse_xml(xml), "transition")
+
+
+def add_entrance_animations(slide, groups):
+    """Attach smooth staggered entrance animations (auto-play on slide open).
+
+    groups: list of (shape_or_list, effect, delay_ms, dur_ms)
+      effect: 'fade' | 'float_up' | 'slide_right' | 'slide_left' | 'wipe_right' | 'zoom_in'
+    """
+    if not groups:
+        return
+
+    nid = 2
+    def next_id():
+        nonlocal nid
+        val = nid
+        nid += 1
+        return val
+
+    par_blocks = []
+    build_items = []
+
+    for g_idx, (targets, effect, delay_ms, dur_ms) in enumerate(groups):
+        shapes = targets if isinstance(targets, (list, tuple)) else [targets]
+        shapes = [s for s in shapes if s is not None]
+        if not shapes:
+            continue
+
+        node_type = "afterPrev" if g_idx == 0 else "withPrev"
+        shape_pars = []
+
+        for s_idx, shp in enumerate(shapes):
+            spid = shp.shape_id
+            build_items.append(f'<p:bldP spid="{spid}" grpId="0"/>')
+            c_id = next_id()
+            s_id = next_id()
+            e_id = next_id()
+
+            # Ensure shape starts hidden and becomes visible when effect begins
+            set_vis = (
+                f'<p:set><p:cBhvr><p:cTn id="{s_id}" dur="1" fill="hold">'
+                f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+                f'</p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+                f'<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>'
+                f'</p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>'
+            )
+
+            if effect == "wipe_right":
+                anim_body = (
+                    f'<p:animEffect transition="in" filter="wipe(right)">'
+                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
+                    f'</p:animEffect>'
+                )
+            elif effect == "float_up":
+                m_id = next_id()
+                anim_body = (
+                    f'<p:animEffect transition="in" filter="fade">'
+                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
+                    f'</p:animEffect>'
+                    f'<p:anim calcmode="lin" valueType="num">'
+                    f'<p:cBhvr additive="base"><p:cTn id="{m_id}" dur="{dur_ms}" decel="65000" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+                    f'<p:attrNameLst><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr>'
+                    f'<p:tavLst>'
+                    f'<p:tav tm="0"><p:val><p:strVal val="#ppt_y+0.035"/></p:val></p:tav>'
+                    f'<p:tav tm="100000"><p:val><p:strVal val="#ppt_y"/></p:val></p:tav>'
+                    f'</p:tavLst></p:anim>'
+                )
+            elif effect == "slide_right":
+                m_id = next_id()
+                anim_body = (
+                    f'<p:animEffect transition="in" filter="fade">'
+                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
+                    f'</p:animEffect>'
+                    f'<p:anim calcmode="lin" valueType="num">'
+                    f'<p:cBhvr additive="base"><p:cTn id="{m_id}" dur="{dur_ms}" decel="65000" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+                    f'<p:attrNameLst><p:attrName>ppt_x</p:attrName></p:attrNameLst></p:cBhvr>'
+                    f'<p:tavLst>'
+                    f'<p:tav tm="0"><p:val><p:strVal val="#ppt_x-0.045"/></p:val></p:tav>'
+                    f'<p:tav tm="100000"><p:val><p:strVal val="#ppt_x"/></p:val></p:tav>'
+                    f'</p:tavLst></p:anim>'
+                )
+            elif effect == "slide_left":
+                m_id = next_id()
+                anim_body = (
+                    f'<p:animEffect transition="in" filter="fade">'
+                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
+                    f'</p:animEffect>'
+                    f'<p:anim calcmode="lin" valueType="num">'
+                    f'<p:cBhvr additive="base"><p:cTn id="{m_id}" dur="{dur_ms}" decel="65000" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+                    f'<p:attrNameLst><p:attrName>ppt_x</p:attrName></p:attrNameLst></p:cBhvr>'
+                    f'<p:tavLst>'
+                    f'<p:tav tm="0"><p:val><p:strVal val="#ppt_x+0.045"/></p:val></p:tav>'
+                    f'<p:tav tm="100000"><p:val><p:strVal val="#ppt_x"/></p:val></p:tav>'
+                    f'</p:tavLst></p:anim>'
+                )
+            elif effect == "zoom_in":
+                sc_id = next_id()
+                anim_body = (
+                    f'<p:animEffect transition="in" filter="fade">'
+                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
+                    f'</p:animEffect>'
+                    f'<p:animScale>'
+                    f'<p:cBhvr><p:cTn id="{sc_id}" dur="{dur_ms}" decel="60000" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
+                    f'<p:from x="93000" y="93000"/><p:to x="100000" y="100000"/>'
+                    f'</p:animScale>'
+                )
+            else:  # fade
+                anim_body = (
+                    f'<p:animEffect transition="in" filter="fade">'
+                    f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
+                    f'</p:animEffect>'
+                )
+
+            item_node_type = node_type if s_idx == 0 else "withPrev"
+            item_delay = delay_ms if s_idx == 0 else 0
+            shape_pars.append(
+                f'<p:par><p:cTn id="{c_id}" presetID="10" presetClass="entr" presetSubtype="0" '
+                f'fill="hold" grpId="0" nodeType="{item_node_type}">'
+                f'<p:stCondLst><p:cond delay="{item_delay}"/></p:stCondLst>'
+                f'<p:childTnLst>{set_vis}{anim_body}</p:childTnLst>'
+                f'</p:cTn></p:par>'
+            )
+
+        par_blocks.extend(shape_pars)
+
+    grp_id = next_id()
+    outer_id = next_id()
+    seq_id = next_id()
+    timing_xml = (
+        f'<p:timing {nsdecls("p")}>'
+        f'<p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
+        f'<p:childTnLst><p:seq concurrent="1" nextAc="seek">'
+        f'<p:cTn id="{seq_id}" dur="indefinite" nodeType="mainSeq">'
+        f'<p:childTnLst><p:par><p:cTn id="{outer_id}" fill="hold">'
+        f'<p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>'
+        f'<p:childTnLst><p:par><p:cTn id="{grp_id}" fill="hold">'
+        f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+        f'<p:childTnLst>{"".join(par_blocks)}</p:childTnLst>'
+        f'</p:cTn></p:par></p:childTnLst>'
+        f'</p:cTn></p:par></p:childTnLst>'
+        f'</p:cTn>'
+        f'<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+        f'<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
+        f'</p:seq></p:childTnLst>'
+        f'</p:cTn></p:par></p:tnLst>'
+        f'<p:bldLst>{"".join(build_items)}</p:bldLst>'
+        f'</p:timing>'
+    )
+    _insert_slide_xml_ordered(slide._element, parse_xml(timing_xml), "timing")
+
+
+# =============================================================================
+# UI COMPONENT HELPERS
+# =============================================================================
+def set_bg(slide, color=BG_DARK):
+    fill = slide.background.fill
+    fill.solid()
+    fill.fore_color.rgb = color
+
+
+def add_speaker_notes(slide, text):
+    notes = slide.notes_slide
+    tf = notes.notes_text_frame
+    tf.text = text.strip()
+
+
+def add_header(slide, title, category, slide_num, accent=CYAN):
+    set_bg(slide, BG_DARK)
+
+    # Top glowing hairline bar
+    strip = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.07))
+    strip.fill.solid()
+    strip.fill.fore_color.rgb = accent
+    strip.line.fill.background()
+
+    # Subtle bottom footer line
+    footer = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.65), Inches(7.16), Inches(12.033), Inches(0.015))
+    footer.fill.solid()
+    footer.fill.fore_color.rgb = BORDER_SUBTLE
+    footer.line.fill.background()
+
+    ft_txt = slide.shapes.add_textbox(Inches(0.65), Inches(7.2), Inches(9.5), Inches(0.24))
+    ft_tf = ft_txt.text_frame
+    ft_tf.margin_left = ft_tf.margin_top = ft_tf.margin_right = ft_tf.margin_bottom = 0
+    fp = ft_tf.paragraphs[0]
+    fp.text = "Ambulance Dispatch & Route Optimizer  •  Problem Statement #19"
+    fp.font.name = FONT_BODY
+    fp.font.size = Pt(9)
+    fp.font.color.rgb = TEXT_MUTED
+
+    # Category pill
+    cat_box = slide.shapes.add_textbox(Inches(0.65), Inches(0.22), Inches(10.2), Inches(0.26))
+    ctf = cat_box.text_frame
+    ctf.margin_left = ctf.margin_top = ctf.margin_right = ctf.margin_bottom = 0
+    cp = ctf.paragraphs[0]
+    cp.text = category.upper()
+    cp.font.name = FONT_HEAD
+    cp.font.size = Pt(10)
+    cp.font.bold = True
+    cp.font.color.rgb = accent
+
+    # Slide Title
+    t_box = slide.shapes.add_textbox(Inches(0.65), Inches(0.46), Inches(10.8), Inches(0.5))
+    ttf = t_box.text_frame
+    ttf.word_wrap = True
+    ttf.margin_left = ttf.margin_top = ttf.margin_right = ttf.margin_bottom = 0
+    tp = ttf.paragraphs[0]
+    tp.text = title
+    tp.font.name = FONT_HEAD
+    tp.font.size = Pt(22)
+    tp.font.bold = True
+    tp.font.color.rgb = TEXT_WHITE
+
+    # Slide Number Pill
+    badge = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(11.75), Inches(0.32), Inches(0.93), Inches(0.42))
+    badge.fill.solid()
+    badge.fill.fore_color.rgb = BG_ELEVATED
+    badge.line.color.rgb = BORDER_SUBTLE
+    badge.line.width = Pt(1)
+    btf = badge.text_frame
+    btf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    btf.margin_left = btf.margin_top = btf.margin_right = btf.margin_bottom = 0
+    bp = btf.paragraphs[0]
+    bp.text = f"{slide_num:02d} / 15"
+    bp.alignment = PP_ALIGN.CENTER
+    bp.font.name = FONT_HEAD
+    bp.font.size = Pt(10.5)
+    bp.font.bold = True
+    bp.font.color.rgb = accent
+
+    return [strip, cat_box, t_box, badge]
+
+
+def add_card(slide, left, top, width, height, bg=BG_ELEVATED, border=BORDER_SUBTLE, accent_top=None, accent_left=None):
+    card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, width, height)
+    card.adjustments[0] = 0.04
+    card.fill.solid()
+    card.fill.fore_color.rgb = bg
+    card.line.color.rgb = border
+    card.line.width = Pt(1.1)
+    parts = [card]
+
+    if accent_top is not None:
+        bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, left + Inches(0.18), top + Inches(0.02), width - Inches(0.36), Inches(0.055))
+        bar.fill.solid()
+        bar.fill.fore_color.rgb = accent_top
+        bar.line.fill.background()
+        parts.append(bar)
+
+    if accent_left is not None:
+        bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, left + Inches(0.03), top + Inches(0.16), Inches(0.065), height - Inches(0.32))
+        bar.fill.solid()
+        bar.fill.fore_color.rgb = accent_left
+        bar.line.fill.background()
+        parts.append(bar)
+
+    return parts
+
+
+def add_card_text(slide, left, top, width, height, heading, bullets, accent=CYAN, bg=BG_ELEVATED, heading_size=14, body_size=11.5):
+    parts = add_card(slide, left, top, width, height, bg=bg, accent_top=accent)
+
+    tb = slide.shapes.add_textbox(left + Inches(0.24), top + Inches(0.18), width - Inches(0.48), height - Inches(0.3))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.margin_left = tf.margin_top = tf.margin_right = tf.margin_bottom = 0
+
+    p0 = tf.paragraphs[0]
+    p0.text = heading
+    p0.font.name = FONT_HEAD
+    p0.font.size = Pt(heading_size)
+    p0.font.bold = True
+    p0.font.color.rgb = accent
+    p0.space_after = Pt(8)
+
+    for item in bullets:
+        p = tf.add_paragraph()
+        p.space_after = Pt(6)
+        p.font.name = FONT_BODY
+        p.font.size = Pt(body_size)
+        if isinstance(item, tuple):
+            lead, rest = item
+            r1 = p.add_run()
+            r1.text = f"▸  {lead}: "
+            r1.font.bold = True
+            r1.font.color.rgb = TEXT_WHITE
+            r2 = p.add_run()
+            r2.text = rest
+            r2.font.color.rgb = TEXT_BODY
+        else:
+            r = p.add_run()
+            r.text = f"▸  {item}"
+            r.font.color.rgb = TEXT_BODY
+
+    parts.append(tb)
+    return parts
+
+
+def add_kpi_card(slide, left, top, width, height, big_val, title, subtitle, accent=CYAN):
+    parts = add_card(slide, left, top, width, height, bg=BG_ELEVATED, accent_top=accent)
+    tb = slide.shapes.add_textbox(left + Inches(0.22), top + Inches(0.18), width - Inches(0.44), height - Inches(0.28))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.margin_left = tf.margin_top = tf.margin_right = tf.margin_bottom = 0
+
+    p1 = tf.paragraphs[0]
+    p1.text = big_val
+    p1.font.name = FONT_HEAD
+    p1.font.size = Pt(28)
+    p1.font.bold = True
+    p1.font.color.rgb = accent
+
+    p2 = tf.add_paragraph()
+    p2.text = title
+    p2.font.name = FONT_HEAD
+    p2.font.size = Pt(12.5)
+    p2.font.bold = True
+    p2.font.color.rgb = TEXT_WHITE
+    p2.space_before = Pt(3)
+
+    p3 = tf.add_paragraph()
+    p3.text = subtitle
+    p3.font.name = FONT_BODY
+    p3.font.size = Pt(10)
+    p3.font.color.rgb = TEXT_MUTED
+    p3.space_before = Pt(3)
+
+    parts.append(tb)
+    return parts
+
+
+def add_takeaway_banner(slide, left, top, width, height, label, message, accent=EMERALD):
+    parts = add_card(slide, left, top, width, height, bg=BG_SUBCARD, border=accent, accent_left=accent)
+    tb = slide.shapes.add_textbox(left + Inches(0.25), top + Inches(0.1), width - Inches(0.45), height - Inches(0.2))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    tf.margin_left = tf.margin_top = tf.margin_right = tf.margin_bottom = 0
+
+    p = tf.paragraphs[0]
+    r1 = p.add_run()
+    r1.text = f"{label}:  "
+    r1.font.name = FONT_HEAD
+    r1.font.size = Pt(11.5)
+    r1.font.bold = True
+    r1.font.color.rgb = accent
+
+    r2 = p.add_run()
+    r2.text = message
+    r2.font.name = FONT_BODY
+    r2.font.size = Pt(11.5)
+    r2.font.color.rgb = TEXT_WHITE
+
+    parts.append(tb)
+    return parts
+
+
+def add_screenshot_frame(slide, img_path, left, top, max_w, max_h, caption="", accent=CYAN):
+    parts = add_card(slide, left, top, max_w, max_h, bg=BG_ELEVATED, border=BORDER_SUBTLE, accent_top=accent)
+
+    if os.path.exists(img_path):
+        with Image.open(img_path) as im:
+            iw, ih = im.size
+        pad_x = Inches(0.18)
+        pad_top = Inches(0.18)
+        pad_bot = Inches(0.42 if caption else 0.18)
+        avail_w = max_w - 2 * pad_x
+        avail_h = max_h - pad_top - pad_bot
+        scale = min(avail_w / iw, avail_h / ih)
+        disp_w = iw * scale
+        disp_h = ih * scale
+        img_left = left + (max_w - disp_w) / 2
+        img_top = top + pad_top + (avail_h - disp_h) / 2
+        pic = slide.shapes.add_picture(img_path, img_left, img_top, width=disp_w, height=disp_h)
+        parts.append(pic)
+
+    if caption:
+        cb = slide.shapes.add_textbox(left + Inches(0.18), top + max_h - Inches(0.36), max_w - Inches(0.36), Inches(0.28))
+        ctf = cb.text_frame
+        ctf.margin_left = ctf.margin_top = ctf.margin_right = ctf.margin_bottom = 0
+        cp = ctf.paragraphs[0]
+        cp.text = caption
+        cp.alignment = PP_ALIGN.CENTER
+        cp.font.name = FONT_BODY
+        cp.font.size = Pt(9.5)
+        cp.font.color.rgb = TEXT_MUTED
+        parts.append(cb)
+
+    return parts
+
+
+# =============================================================================
+# MAIN PRESENTATION GENERATOR (15 SIMPLE, PRESENTABLE, ANIMATED SLIDES)
+# =============================================================================
 def generate_powerpoint():
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
-    blank_layout = prs.slide_layouts[6]
-
-    # Color Palette Definition (Publication Grade)
-    NAVY_DARK = RGBColor(15, 23, 42)      # #0F172A Dark Slate / Navy
-    NAVY_PANEL = RGBColor(30, 41, 59)     # #1E293B Card on Dark
-    BLUE_PRIMARY = RGBColor(30, 58, 138)  # #1E3A8A Primary Deep Blue
-    BLUE_ACCENT = RGBColor(37, 99, 235)   # #2563EB Vibrant Blue
-    BLUE_LIGHT = RGBColor(239, 246, 255)  # #EFF6FF Tint
-    RED_ACCENT = RGBColor(220, 38, 38)    # #DC2626 Medical Red
-    RED_LIGHT = RGBColor(254, 242, 242)   # #FEF2F2
-    GREEN_ACCENT = RGBColor(16, 185, 129) # #10B981 Emerald
-    GREEN_LIGHT = RGBColor(236, 253, 245) # #ECFDF5
-    AMBER_ACCENT = RGBColor(217, 119, 6)  # #D97706 Amber
-    AMBER_LIGHT = RGBColor(254, 243, 199) # #FEF3C7
-    
-    BG_LIGHT = RGBColor(248, 250, 252)    # #F8FAFC Off-white
-    WHITE = RGBColor(255, 255, 255)
-    CARD_BORDER = RGBColor(226, 232, 240) # #E2E8F0
-    TEXT_MAIN = RGBColor(15, 23, 42)      # #0F172A
-    TEXT_MUTED = RGBColor(71, 85, 105)    # #475569 Slate Grey
-    TEXT_LIGHT = RGBColor(241, 245, 249)  # #F1F5F9
-
-    def set_slide_bg(slide, color):
-        background = slide.background
-        fill = background.fill
-        fill.solid()
-        fill.fore_color.rgb = color
-
-    def add_header(slide, title, category, slide_num):
-        set_slide_bg(slide, BG_LIGHT)
-
-        # Header banner shape
-        banner = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(1.15))
-        banner.fill.solid()
-        banner.fill.fore_color.rgb = WHITE
-        banner.line.color.rgb = CARD_BORDER
-        banner.line.width = Pt(1)
-
-        # Accent color strip on top of banner
-        strip = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.08))
-        strip.fill.solid()
-        strip.fill.fore_color.rgb = BLUE_ACCENT
-        strip.line.fill.background()
-
-        # Category tag
-        txbox = slide.shapes.add_textbox(Inches(0.8), Inches(0.16), Inches(10), Inches(0.28))
-        tf = txbox.text_frame
-        tf.word_wrap = True
-        tf.margin_left = tf.margin_top = tf.margin_right = tf.margin_bottom = 0
-        p = tf.paragraphs[0]
-        p.text = category.upper()
-        p.font.name = "Calibri"
-        p.font.size = Pt(9.5)
-        p.font.bold = True
-        p.font.color.rgb = BLUE_ACCENT
-
-        # Slide Title
-        p2 = tf.add_paragraph()
-        p2.text = title
-        p2.font.name = "Calibri"
-        p2.font.size = Pt(19)
-        p2.font.bold = True
-        p2.font.color.rgb = NAVY_DARK
-
-        # Slide Number Badge (Top Right)
-        badge = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(11.8), Inches(0.28), Inches(0.75), Inches(0.42))
-        badge.fill.solid()
-        badge.fill.fore_color.rgb = BLUE_LIGHT
-        badge.line.color.rgb = RGBColor(191, 219, 254)
-        badge.line.width = Pt(1)
-        btf = badge.text_frame
-        btf.margin_left = btf.margin_top = btf.margin_right = btf.margin_bottom = 0
-        bp = btf.paragraphs[0]
-        bp.text = f"{slide_num:02d} / 15"
-        bp.alignment = PP_ALIGN.CENTER
-        bp.font.name = "Calibri"
-        bp.font.size = Pt(10)
-        bp.font.bold = True
-        bp.font.color.rgb = BLUE_PRIMARY
-
-    def add_card(slide, left, top, width, height, bg_color=WHITE, border_color=CARD_BORDER):
-        card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, width, height)
-        card.fill.solid()
-        card.fill.fore_color.rgb = bg_color
-        card.line.color.rgb = border_color
-        card.line.width = Pt(1)
-        return card
-
-    def add_kpi_card(slide, left, top, width, height, val_text, label_text, sub_text="", accent_color=BLUE_PRIMARY):
-        card = add_card(slide, left, top, width, height, WHITE, CARD_BORDER)
-        stripe = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, width, Inches(0.08))
-        stripe.fill.solid()
-        stripe.fill.fore_color.rgb = accent_color
-        stripe.line.fill.background()
-
-        tb = slide.shapes.add_textbox(left + Inches(0.2), top + Inches(0.14), width - Inches(0.4), height - Inches(0.22))
-        tf = tb.text_frame
-        tf.word_wrap = True
-        tf.margin_left = tf.margin_top = tf.margin_right = tf.margin_bottom = 0
-
-        p1 = tf.paragraphs[0]
-        p1.text = val_text
-        p1.font.name = "Calibri"
-        p1.font.size = Pt(23)
-        p1.font.bold = True
-        p1.font.color.rgb = accent_color
-
-        p2 = tf.add_paragraph()
-        p2.text = label_text
-        p2.font.name = "Calibri"
-        p2.font.size = Pt(10.5)
-        p2.font.bold = True
-        p2.font.color.rgb = NAVY_DARK
-
-        if sub_text:
-            p3 = tf.add_paragraph()
-            p3.text = sub_text
-            p3.font.name = "Calibri"
-            p3.font.size = Pt(8.5)
-            p3.font.color.rgb = TEXT_MUTED
-
-    def add_bullets(tf, items, space_after=Pt(6), font_size=Pt(10.5)):
-        for idx, (title, desc) in enumerate(items):
-            p = tf.add_paragraph() if idx > 0 or tf.paragraphs[0].text else tf.paragraphs[0]
-            p.space_after = space_after
-            p.font.name = "Calibri"
-            p.font.size = font_size
-            
-            r1 = p.add_run()
-            r1.text = "▪  " + title + ": "
-            r1.font.bold = True
-            r1.font.color.rgb = NAVY_DARK
-            
-            r2 = p.add_run()
-            r2.text = desc
-            r2.font.bold = False
-            r2.font.color.rgb = TEXT_MUTED
-
-    def add_image_card(slide, left, top, width, height, img_path, caption=""):
-        card = add_card(slide, left, top, width, height, WHITE, CARD_BORDER)
-        
-        caption_height = Inches(0.45) if caption else Inches(0.1)
-        img_max_w = width - Inches(0.3)
-        img_max_h = height - caption_height - Inches(0.2)
-
-        if os.path.exists(img_path):
-            with Image.open(img_path) as im:
-                orig_w, orig_h = im.size
-            aspect = orig_w / orig_h
-            box_aspect = img_max_w / img_max_h
-
-            if aspect > box_aspect:
-                final_w = img_max_w
-                final_h = img_max_w / aspect
-            else:
-                final_h = img_max_h
-                final_w = img_max_h * aspect
-
-            img_left = left + (width - final_w) / 2
-            img_top = top + Inches(0.12) + (img_max_h - final_h) / 2
-            
-            slide.shapes.add_picture(img_path, img_left, img_top, width=final_w, height=final_h)
-
-        if caption:
-            tb = slide.shapes.add_textbox(left + Inches(0.2), top + height - caption_height, width - Inches(0.4), caption_height)
-            tf = tb.text_frame
-            tf.word_wrap = True
-            tf.margin_left = tf.margin_top = tf.margin_right = tf.margin_bottom = 0
-            p = tf.paragraphs[0]
-            p.text = caption
-            p.alignment = PP_ALIGN.CENTER
-            p.font.name = "Calibri"
-            p.font.size = Pt(9.5)
-            p.font.italic = True
-            p.font.color.rgb = TEXT_MUTED
+    blank = prs.slide_layouts[6]
 
     # =========================================================================
-    # SLIDE 1: TITLE SLIDE (Focus on Core Objectives & Problem Statement No. 19)
+    # SLIDE 1: TITLE SLIDE
     # =========================================================================
-    s1 = prs.slides.add_slide(blank_layout)
-    set_slide_bg(s1, NAVY_DARK)
+    s1 = prs.slides.add_slide(blank)
+    set_bg(s1, BG_DARK)
 
-    # Accent decorative top strip
-    top_strip = s1.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.12))
-    top_strip.fill.solid()
-    top_strip.fill.fore_color.rgb = RED_ACCENT
-    top_strip.line.fill.background()
+    top_bar = s1.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.1))
+    top_bar.fill.solid()
+    top_bar.fill.fore_color.rgb = CORAL
+    top_bar.line.fill.background()
 
-    # Problem Statement Badge
-    badge1 = s1.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(1.0), Inches(0.95), Inches(5.2), Inches(0.45))
-    badge1.fill.solid()
-    badge1.fill.fore_color.rgb = RGBColor(30, 41, 59)
-    badge1.line.color.rgb = RGBColor(51, 65, 85)
-    badge1.line.width = Pt(1)
-    b1_tf = badge1.text_frame
-    b1_tf.margin_left = b1_tf.margin_top = b1_tf.margin_right = b1_tf.margin_bottom = 0
-    b1_p = b1_tf.paragraphs[0]
-    b1_p.text = "PROBLEM STATEMENT NO. 19 • MAIN PROJECT OBJECTIVES"
-    b1_p.alignment = PP_ALIGN.CENTER
-    b1_p.font.name = "Calibri"
-    b1_p.font.size = Pt(10.5)
-    b1_p.font.bold = True
-    b1_p.font.color.rgb = RGBColor(248, 113, 113)
+    badge = s1.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.9), Inches(0.9), Inches(4.6), Inches(0.42))
+    badge.fill.solid()
+    badge.fill.fore_color.rgb = BG_ELEVATED
+    badge.line.color.rgb = CORAL
+    badge.line.width = Pt(1.2)
+    btf = badge.text_frame
+    btf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    bp = btf.paragraphs[0]
+    bp.text = "PROBLEM STATEMENT #19  •  LIVE SYSTEM DEMO"
+    bp.alignment = PP_ALIGN.CENTER
+    bp.font.name = FONT_HEAD
+    bp.font.size = Pt(10.5)
+    bp.font.bold = True
+    bp.font.color.rgb = CORAL
 
-    # Main Title
-    t_box = s1.shapes.add_textbox(Inches(1.0), Inches(1.55), Inches(11.333), Inches(1.6))
-    t_tf = t_box.text_frame
-    t_tf.word_wrap = True
-    t_tf.margin_left = t_tf.margin_top = t_tf.margin_right = t_tf.margin_bottom = 0
-    tp1 = t_tf.paragraphs[0]
-    tp1.text = "Ambulance Dispatch Route Optimizer"
-    tp1.font.name = "Calibri"
-    tp1.font.size = Pt(36)
+    title_box = s1.shapes.add_textbox(Inches(0.9), Inches(1.55), Inches(11.5), Inches(1.55))
+    ttf = title_box.text_frame
+    ttf.word_wrap = True
+    ttf.margin_left = ttf.margin_top = 0
+    tp1 = ttf.paragraphs[0]
+    tp1.text = "Ambulance Dispatch & Route Optimizer"
+    tp1.font.name = FONT_HEAD
+    tp1.font.size = Pt(40)
     tp1.font.bold = True
-    tp1.font.color.rgb = WHITE
+    tp1.font.color.rgb = TEXT_WHITE
 
-    tp2 = t_tf.add_paragraph()
-    tp2.text = "Comprehensive Implementation & Empirical Verification of Core Project Objectives"
-    tp2.font.name = "Calibri"
-    tp2.font.size = Pt(16.5)
-    tp2.font.color.rgb = RGBColor(148, 163, 184)
-    tp2.space_before = Pt(6)
+    tp2 = ttf.add_paragraph()
+    tp2.text = "Getting the right ambulance to the right patient and hospital — faster, even in traffic & floods."
+    tp2.font.name = FONT_BODY
+    tp2.font.size = Pt(17)
+    tp2.font.color.rgb = TEXT_MUTED
+    tp2.space_before = Pt(8)
 
-    # Candidate Cards
-    c1 = s1.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(1.0), Inches(3.45), Inches(5.4), Inches(1.8))
-    c1.fill.solid()
-    c1.fill.fore_color.rgb = NAVY_PANEL
-    c1.line.color.rgb = RGBColor(51, 65, 85)
-    c1.line.width = Pt(1)
-    c1_tf = c1.text_frame
-    c1_tf.margin_left = Inches(0.3)
-    c1_tf.margin_top = Inches(0.22)
-    p = c1_tf.paragraphs[0]
-    p.text = "LEAD SYSTEM ARCHITECT & ALGORITHMS"
-    p.font.size = Pt(9.5)
-    p.font.bold = True
-    p.font.color.rgb = RGBColor(56, 189, 248)
-    p = c1_tf.add_paragraph()
-    p.text = "Candidate 1: Irfan"
-    p.font.size = Pt(18)
-    p.font.bold = True
-    p.font.color.rgb = WHITE
-    p.space_before = Pt(4)
-    p = c1_tf.add_paragraph()
-    p.text = "Registration No: 25091A3298"
-    p.font.size = Pt(11.5)
-    p.font.color.rgb = RGBColor(203, 213, 225)
-    p.space_before = Pt(3)
-
-    c2 = s1.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(6.9), Inches(3.45), Inches(5.4), Inches(1.8))
-    c2.fill.solid()
-    c2.fill.fore_color.rgb = NAVY_PANEL
-    c2.line.color.rgb = RGBColor(51, 65, 85)
-    c2.line.width = Pt(1)
-    c2_tf = c2.text_frame
-    c2_tf.margin_left = Inches(0.3)
-    c2_tf.margin_top = Inches(0.22)
-    p = c2_tf.paragraphs[0]
-    p.text = "FULL-STACK DEVELOPER & TELEMETRY"
-    p.font.size = Pt(9.5)
-    p.font.bold = True
-    p.font.color.rgb = RGBColor(56, 189, 248)
-    p = c2_tf.add_paragraph()
-    p.text = "Candidate 2: Team Member"
-    p.font.size = Pt(18)
-    p.font.bold = True
-    p.font.color.rgb = WHITE
-    p.space_before = Pt(4)
-    p = c2_tf.add_paragraph()
-    p.text = "Registration No: 25091A3297"
-    p.font.size = Pt(11.5)
-    p.font.color.rgb = RGBColor(203, 213, 225)
-    p.space_before = Pt(3)
-
-    # Core Objectives Summary Strip
-    ft_box = s1.shapes.add_textbox(Inches(1.0), Inches(5.65), Inches(11.333), Inches(0.9))
-    ft_tf = ft_box.text_frame
-    ft_tf.margin_left = ft_tf.margin_top = ft_tf.margin_right = ft_tf.margin_bottom = 0
-    p = ft_tf.paragraphs[0]
-    p.text = "CORE PROJECT OBJECTIVES IMPLEMENTED:"
-    p.font.size = Pt(9.5)
-    p.font.bold = True
-    p.font.color.rgb = RGBColor(100, 116, 139)
-    p = ft_tf.add_paragraph()
-    p.text = "1. Location Intake  •  2. Nearest Ambulance  •  3. Dijkstra Route  •  4. Dynamic Road Weights  •  5. Hospital Matching  •  6. Demand Clustering  •  7. Pre-Positioning  •  8. OOP Architecture"
-    p.font.size = Pt(10.5)
-    p.font.bold = True
-    p.font.color.rgb = RGBColor(226, 232, 240)
-    p.space_before = Pt(3)
-
-    # =========================================================================
-    # SLIDE 2: PROJECT OBJECTIVES MASTER MATRIX (EXECUTIVE OVERVIEW)
-    # =========================================================================
-    s2 = prs.slides.add_slide(blank_layout)
-    add_header(s2, "Executive Overview: 8 Core Project Objectives & Verification Status", "Project Scope & Verification Matrix", 2)
-
-    # 4 KPI Cards across top
-    add_kpi_card(s2, Inches(0.8), Inches(1.35), Inches(2.7), Inches(1.3), "8 / 8", "Core Objectives", "100% Completed & Tested", GREEN_ACCENT)
-    add_kpi_card(s2, Inches(3.75), Inches(1.35), Inches(2.7), Inches(1.3), "-28.4%", "Response Time", "18.2 min down to 13.0 min", BLUE_ACCENT)
-    add_kpi_card(s2, Inches(6.7), Inches(1.35), Inches(2.7), Inches(1.3), "0.21 ms", "Routing Latency", "500-cycle Dijkstra mean", AMBER_ACCENT)
-    add_kpi_card(s2, Inches(9.65), Inches(1.35), Inches(2.88), Inches(1.3), "92 / 92", "Automated Pytest Tests", "Zero Failures across suites", RED_ACCENT)
-
-    # Master Table of 8 Objectives
-    tbl_card = add_card(s2, Inches(0.8), Inches(2.85), Inches(11.733), Inches(4.25))
-    tbl_shape = s2.shapes.add_table(9, 5, Inches(0.95), Inches(2.95), Inches(11.433), Inches(4.0))
-    tbl = tbl_shape.table
-    tbl.columns[0].width = Inches(0.7)
-    tbl.columns[1].width = Inches(3.1)
-    tbl.columns[2].width = Inches(3.7)
-    tbl.columns[3].width = Inches(2.6)
-    tbl.columns[4].width = Inches(1.333)
-
-    obj_headers = ["#", "Project Objective (Problem Statement)", "Technical & Algorithmic Solution", "Primary Code & Test Verification", "Status"]
-    obj_rows = [
-        ["1", "Receives emergency incident location", "GIS click & lat/long intake, multi-type emergency triage, min-heap waiting queue", "dispatch.py, test_dispatch_is_stored", "VERIFIED ✔"],
-        ["2", "Finds nearest available ambulance", "True Dijkstra network travel cost filtering strictly AVAILABLE units", "dispatch.py:select_ambulance, test_nearest_ambulance", "VERIFIED ✔"],
-        ["3", "Calculates fastest route using Dijkstra", "Custom min-heap priority queue router, verified vs NetworkX reference", "road_graph.py:dijkstra, test_matches_networkx", "VERIFIED ✔"],
-        ["4", "Dynamically changes road weights", "Dynamic formula: Rush-hour traffic (1.0x-2.5x), weather (1.0x-2.2x), road blockages", "road.py, traffic.py, test_heavy_traffic_changes", "VERIFIED ✔"],
-        ["5", "Recommends most suitable hospital", "4-Tier specialty matrix (T_hosp ≥ T_req), bed tracking, Driver HUD in-transit rerouting", "dispatch.py:select_hospital, test_hospital_matches", "VERIFIED ✔"],
-        ["6", "Historical emergency data & clustering", "Data pipeline on 500 incidents, DBSCAN noise filtering & K-Means centroids", "demand.py, test_kmeans_finds_the_three_centres", "VERIFIED ✔"],
-        ["7", "Suggests ambulance pre-positioning", "Hungarian Kuhn-Munkres bipartite matching, -34.2% peak-hour travel distance", "demand.py:allocate_slots, test_prepositioning", "VERIFIED ✔"],
-        ["8", "Tracks fleet/incident/hospital via OOP", "Encapsulated domain state machines (Ambulance, Incident, Hospital, Road, Location)", "app/models/, test_ambulance_full_cycle", "VERIFIED ✔"]
+    # 4 Simple Value Pills
+    pillars = [
+        ("0.15 ms", "Instant Routing", CYAN),
+        ("6.5% Faster", "499 Traffic Trials", EMERALD),
+        ("47.4% Closer", "Smart Standby", VIOLET),
+        ("92 / 92", "Tests Passing", AMBER),
     ]
+    pillar_groups = []
+    for idx, (val, lbl, col) in enumerate(pillars):
+        x = Inches(0.9 + idx * 2.95)
+        pillar_groups.append(add_kpi_card(s1, x, Inches(3.35), Inches(2.7), Inches(1.35), val, lbl, "", accent=col))
 
-    for col_idx, h in enumerate(obj_headers):
-        cell = tbl.cell(0, col_idx)
-        cell.fill.solid()
-        cell.fill.fore_color.rgb = BLUE_PRIMARY
-        p = cell.text_frame.paragraphs[0]
-        p.text = h
-        p.font.bold = True
-        p.font.size = Pt(9.5)
-        p.font.color.rgb = WHITE
-        p.alignment = PP_ALIGN.CENTER if col_idx in [0, 4] else PP_ALIGN.LEFT
-
-    for row_idx, r in enumerate(obj_rows):
-        for col_idx, val in enumerate(r):
-            cell = tbl.cell(row_idx + 1, col_idx)
-            cell.fill.solid()
-            cell.fill.fore_color.rgb = WHITE if row_idx % 2 == 0 else BG_LIGHT
-            p = cell.text_frame.paragraphs[0]
-            p.text = val
-            p.font.size = Pt(9.0)
-            if col_idx == 4:
-                p.font.bold = True
-                p.font.color.rgb = GREEN_ACCENT
-                p.alignment = PP_ALIGN.CENTER
-            elif col_idx == 0:
-                p.font.bold = True
-                p.alignment = PP_ALIGN.CENTER
-                p.font.color.rgb = BLUE_PRIMARY
-            else:
-                p.font.color.rgb = TEXT_MAIN
-
-    # =========================================================================
-    # SLIDE 3: SYSTEM ARCHITECTURE SUPPORTING ALL OBJECTIVES
-    # =========================================================================
-    s3 = prs.slides.add_slide(blank_layout)
-    add_header(s3, "4-Tier Modular Software Architecture Supporting All Objectives", "System Engineering & Objectives Mapping", 3)
-
-    # Left: Architecture mapping card
-    c_arch = add_card(s3, Inches(0.8), Inches(1.4), Inches(5.5), Inches(5.5))
-    tb_arch = s3.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(5.0), Inches(5.0))
-    tf_arch = tb_arch.text_frame
-    tf_arch.word_wrap = True
-    tf_arch.margin_left = tf_arch.margin_top = tf_arch.margin_right = tf_arch.margin_bottom = 0
-
-    p = tf_arch.paragraphs[0]
-    p.text = "How the 4 Tiers Execute the 8 Objectives"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(10)
-
-    arch_obj_bullets = [
-        ("Tier 1: Client & Cockpit HUD (Objs 1, 5)", "Interactive Leaflet.js GIS map with real-time waypoint rendering. Per-tab sessionStorage isolation allows simultaneous Admin and Driver HUD testing at root URL '/' without cookie collisions."),
-        ("Tier 2: RESTful API Layer (Objs 1, 2, 8)", "Lightweight Flask 3.0 server, JSON endpoints, and automated priority queue orchestration for incoming incident locations and dispatch missions."),
-        ("Tier 3: Algorithmic Engines (Objs 2, 3, 4, 6, 7)", "Custom Dijkstra min-heap router, dynamic weather and traffic friction calculators, DBSCAN/K-Means spatial cluster models, and Hungarian Kuhn-Munkres pre-positioner."),
-        ("Tier 4: Data & Persistence (Objs 6, 8)", "SQLite 3 with Write-Ahead Logging (WAL mode), JSON geographic graph matrices, and OOP domain models enforcing state machine invariants.")
-    ]
-    add_bullets(tf_arch, arch_obj_bullets, space_after=Pt(8), font_size=Pt(9.5))
-
-    # Right: Embedded Architecture Diagram
-    add_image_card(
-        s3, Inches(6.6), Inches(1.4), Inches(5.9), Inches(5.5),
-        "reports/system_architecture.png",
-        "Figure 1: High-Level 4-Tier Modular System Architecture Diagram"
+    # Team Cards
+    c1 = add_card_text(
+        s1, Inches(0.9), Inches(5.05), Inches(5.6), Inches(1.45),
+        "CANDIDATE 1  •  SYSTEM & ALGORITHMS",
+        [("Irfan", "Registration No. 25091A3298")],
+        accent=CYAN, heading_size=10.5, body_size=14
+    )
+    c2 = add_card_text(
+        s1, Inches(6.83), Inches(5.05), Inches(5.6), Inches(1.45),
+        "CANDIDATE 2  •  FULL-STACK & TELEMETRY",
+        [("Co-Author", "Registration No. 25091A3297")],
+        accent=EMERALD, heading_size=10.5, body_size=14
     )
 
+    add_slide_transition(s1, "fade")
+    add_entrance_animations(s1, [
+        ([top_bar, badge], "fade", 0, 450),
+        (title_box, "float_up", 150, 550),
+        (pillar_groups[0], "zoom_in", 300, 450),
+        (pillar_groups[1], "zoom_in", 420, 450),
+        (pillar_groups[2], "zoom_in", 540, 450),
+        (pillar_groups[3], "zoom_in", 660, 450),
+        (c1 + c2, "float_up", 780, 500),
+    ])
+    add_speaker_notes(s1, """
+Welcome everyone. Today we are presenting our project: the Ambulance Dispatch and Route Optimizer, built for Problem Statement 19.
+In simple words, our system helps emergency operators send the fastest available ambulance to a patient and route it to the best hospital with an open ICU bed — even when roads are flooded, jammed, or closed.
+""")
+
     # =========================================================================
-    # SLIDE 4: OBJECTIVE 1 — EMERGENCY INCIDENT LOCATION INTAKE & QUEUE
+    # SLIDE 2: WHAT PROBLEM ARE WE SOLVING? (PLAIN-ENGLISH FLOW)
     # =========================================================================
-    s4 = prs.slides.add_slide(blank_layout)
-    add_header(s4, "Objective 1: Emergency Incident Location Intake & Priority Queue", "Objective 1 Deep-Dive", 4)
+    s2 = prs.slides.add_slide(blank)
+    hdr2 = add_header(s2, "Why This Project Matters: Every Second Saves a Life", "The Real-World Problem", 2, accent=CORAL)
 
-    # Left: Details Card
-    c_o1 = add_card(s4, Inches(0.8), Inches(1.4), Inches(5.2), Inches(5.5))
-    tb_o1 = s4.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(4.7), Inches(5.0))
-    tf_o1 = tb_o1.text_frame
-    tf_o1.word_wrap = True
-    tf_o1.margin_left = tf_o1.margin_top = tf_o1.margin_right = tf_o1.margin_bottom = 0
-
-    p = tf_o1.paragraphs[0]
-    p.text = "Objective 1 Implementation & Logic"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(10)
-
-    o1_bullets = [
-        ("Multi-Modal Location Intake", "Dispatchers capture incident location via interactive GIS Leaflet click (e.g. Junction 5: 15.4886, 78.4936) or manual latitude/longitude coordinate entry."),
-        ("Emergency Category Profiling", "Incidents are tagged by medical category: Cardiac Arrest, Severe Polytrauma, Pediatric Emergency, or General Medical Distress."),
-        ("Clinical Severity Scoring (1–5)", "Strict triage scoring from Level 1 (Non-Urgent / Minor) to Level 5 (Resuscitation / Fatal Shock), directly driving downstream algorithm matching."),
-        ("Min-Heap Priority Waiting Queue", "When all ambulances are engaged during mass-casualty surges, incoming incidents queue in an automated priority queue (`incident_queue`). Priority 5 Resuscitation cases are instantly auto-dispatched the microsecond an ambulance is freed."),
-        ("Code Verification", "Implemented in `app/services/dispatch.py:270` and verified in `test_dispatch_is_stored` and `test_summary_and_dispatch_flow`.")
-    ]
-    add_bullets(tf_o1, o1_bullets, space_after=Pt(7), font_size=Pt(9.5))
-
-    # Right: Embedded Dispatches & Triage Queue Screenshot
-    add_image_card(
-        s4, Inches(6.3), Inches(1.4), Inches(6.2), Inches(5.5),
-        "reports/dispatches_triage.png",
-        "Figure 2: Active Dispatches Table, Overflow Priority Waiting Queue, and Live Event Stream"
+    p_card = add_card_text(
+        s2, Inches(0.65), Inches(1.3), Inches(5.85), Inches(2.55),
+        "WITHOUT SMART DISPATCH (OLD WAY)",
+        [
+            ("Guesswork Picking", "Nearest straight-line ambulance may be stuck in traffic."),
+            ("Blind Routing", "Static maps ignore flooded or blocked city roads."),
+            ("Wrong Hospital", "Arriving at a full ER or one without a Cardiac ICU wastes time."),
+            ("Idle Waiting", "Empty ambulances sit randomly instead of near hotspots."),
+        ],
+        accent=CORAL, heading_size=13, body_size=11.5
     )
 
-    # =========================================================================
-    # SLIDE 5: OBJECTIVE 2 — NEAREST AVAILABLE AMBULANCE SELECTION
-    # =========================================================================
-    s5 = prs.slides.add_slide(blank_layout)
-    add_header(s5, "Objective 2: Nearest Available Ambulance Selection & Availability Tracking", "Objective 2 Deep-Dive", 5)
-
-    # Left: Technical Implementation
-    c_o2 = add_card(s5, Inches(0.8), Inches(1.4), Inches(5.7), Inches(5.5))
-    tb_o2 = s5.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(5.2), Inches(5.0))
-    tf_o2 = tb_o2.text_frame
-    tf_o2.word_wrap = True
-    tf_o2.margin_left = tf_o2.margin_top = tf_o2.margin_right = tf_o2.margin_bottom = 0
-
-    p = tf_o2.paragraphs[0]
-    p.text = "True Graph Proximity vs. Euclidean Fallacy"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(8)
-
-    o2_bullets = [
-        ("The Euclidean Straight-Line Fallacy", "Traditional dispatchers rely on Euclidean straight-line distance, which ignores physical road geography, one-way channels, heavy traffic bottlenecks, and flood blockages."),
-        ("True Graph Proximity (`select_ambulance`)", "Evaluates all candidate fleet units having `status == AVAILABLE` by calculating actual shortest network travel time across the road graph in 0.08 ms."),
-        ("Closed-Road Isolation Detection", "If a candidate ambulance is trapped behind a closed road segment, the graph engine automatically detects edge disconnection and selects the next reachable unit without crashing."),
-        ("Real-Time Fleet State Tracking", "Ambulance states transition atomically: `AVAILABLE` → `DISPATCHED` → `AT_SCENE` → `TO_HOSPITAL` → `AVAILABLE`, preventing dual-booking race conditions."),
-        ("Code Verification", "Implemented in `app/services/dispatch.py:74-90` and verified in `test_nearest_ambulance_is_chosen` and `test_closed_road_changes_the_ambulance`.")
-    ]
-    add_bullets(tf_o2, o2_bullets, space_after=Pt(7), font_size=Pt(9.5))
-
-    # Right: Comparative Selection Table
-    c_tbl2 = add_card(s5, Inches(6.8), Inches(1.4), Inches(5.7), Inches(5.5))
-    tb_t2 = s5.shapes.add_textbox(Inches(7.05), Inches(1.65), Inches(5.2), Inches(5.0))
-    tf_t2 = tb_t2.text_frame
-    tf_t2.word_wrap = True
-    tf_t2.margin_left = tf_t2.margin_top = tf_t2.margin_right = tf_t2.margin_bottom = 0
-
-    p = tf_t2.paragraphs[0]
-    p.text = "Proximity Decision Matrix (Sample Scenario)"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = NAVY_DARK
-    p.space_after = Pt(10)
-
-    # Comparative Table
-    tbl_p_shape = s5.shapes.add_table(4, 4, Inches(7.05), Inches(2.2), Inches(5.2), Inches(1.8))
-    tbl_p = tbl_p_shape.table
-    tbl_p.columns[0].width = Inches(1.3)
-    tbl_p.columns[1].width = Inches(1.2)
-    tbl_p.columns[2].width = Inches(1.3)
-    tbl_p.columns[3].width = Inches(1.4)
-
-    p_headers = ["Unit", "Euclidean", "Graph ETA", "Dispatch Decision"]
-    p_rows = [
-        ["AMB-01", "1.8 km", "8.4 min (Flood choke)", "REJECTED (Trapped)"],
-        ["AMB-02", "2.9 km", "4.1 min (Open artery)", "SELECTED OPTIMAL ✔"],
-        ["AMB-03", "3.4 km", "6.2 min (Medium traffic)", "STANDBY BACKUP"]
-    ]
-
-    for col_idx, h in enumerate(p_headers):
-        cell = tbl_p.cell(0, col_idx)
-        cell.fill.solid()
-        cell.fill.fore_color.rgb = BLUE_PRIMARY
-        p = cell.text_frame.paragraphs[0]
-        p.text = h
-        p.font.bold = True
-        p.font.size = Pt(9.5)
-        p.font.color.rgb = WHITE
-
-    for row_idx, r in enumerate(p_rows):
-        for col_idx, val in enumerate(r):
-            cell = tbl_p.cell(row_idx + 1, col_idx)
-            cell.fill.solid()
-            cell.fill.fore_color.rgb = WHITE if row_idx % 2 == 0 else BG_LIGHT
-            p = cell.text_frame.paragraphs[0]
-            p.text = val
-            p.font.size = Pt(9.0)
-            if col_idx == 3 and "SELECTED" in val:
-                p.font.bold = True
-                p.font.color.rgb = GREEN_ACCENT
-            elif col_idx == 3 and "REJECTED" in val:
-                p.font.bold = True
-                p.font.color.rgb = RED_ACCENT
-            else:
-                p.font.color.rgb = TEXT_MAIN
-
-    # Summary box below table
-    tb_c_box = s5.shapes.add_textbox(Inches(7.05), Inches(4.3), Inches(5.2), Inches(2.3))
-    tf_cb = tb_c_box.text_frame
-    tf_cb.word_wrap = True
-    p = tf_cb.paragraphs[0]
-    p.text = "Mathematical Proof of Superiority"
-    p.font.size = Pt(12)
-    p.font.bold = True
-    p.font.color.rgb = GREEN_ACCENT
-    p.space_after = Pt(4)
-    p2 = tf_cb.add_paragraph()
-    p2.text = "Euclidean dispatch would have picked AMB-01 (1.8 km), trapping the patient in a flooded choke point for 8.4 minutes. Objective 2's true Dijkstra router selected AMB-02 (2.9 km away), reaching the patient in just 4.1 minutes — saving 4.3 critical minutes."
-    p2.font.size = Pt(9.5)
-    p2.font.color.rgb = TEXT_MUTED
-
-    # =========================================================================
-    # SLIDE 6: OBJECTIVE 3 — FASTEST ROUTE VIA CUSTOM DIJKSTRA'S ALGORITHM
-    # =========================================================================
-    s6 = prs.slides.add_slide(blank_layout)
-    add_header(s6, "Objective 3: Fastest Route Optimization via Custom Dijkstra's Algorithm", "Objective 3 Deep-Dive", 6)
-
-    # Left: Algorithmic Implementation
-    c_o3 = add_card(s6, Inches(0.8), Inches(1.4), Inches(5.7), Inches(5.5))
-    tb_o3 = s6.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(5.2), Inches(5.0))
-    tf_o3 = tb_o3.text_frame
-    tf_o3.word_wrap = True
-    tf_o3.margin_left = tf_o3.margin_top = tf_o3.margin_right = tf_o3.margin_bottom = 0
-
-    p = tf_o3.paragraphs[0]
-    p.text = "Custom Min-Heap Priority Queue Router"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(8)
-
-    # Complexity Callout
-    f_box = s6.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1.05), Inches(2.15), Inches(5.2), Inches(0.7))
-    f_box.fill.solid()
-    f_box.fill.fore_color.rgb = BLUE_LIGHT
-    f_box.line.color.rgb = RGBColor(191, 219, 254)
-    f_box.line.width = Pt(1)
-    f_tf = f_box.text_frame
-    f_p = f_tf.paragraphs[0]
-    f_p.text = "Time Complexity:  O((|E| + |V|) log |V|)  •  Execution: 0.21 ms"
-    f_p.alignment = PP_ALIGN.CENTER
-    f_p.font.name = "Calibri"
-    f_p.font.size = Pt(12)
-    f_p.font.bold = True
-    f_p.font.color.rgb = BLUE_PRIMARY
-
-    tb_o3b = s6.shapes.add_textbox(Inches(1.05), Inches(2.95), Inches(5.2), Inches(3.7))
-    tf_o3b = tb_o3b.text_frame
-    tf_o3b.word_wrap = True
-    tf_o3b.margin_left = tf_o3b.margin_top = tf_o3b.margin_right = tf_o3b.margin_bottom = 0
-
-    o3_bullets = [
-        ("Custom Dijkstra Implementation", "Written from scratch in `app/services/road_graph.py:dijkstra()` using Python's `heapq` for priority queue tracking without heavyweight black-box overhead."),
-        ("Multi-Metric Output", "Returns the exact ordered node sequence, total weighted travel time (minutes), and physical distance (km) for the trip."),
-        ("Animated GIS Path Rendering", "Waypoints are converted into GPS polylines with interpolated markers for real-time visual vehicle progress on Leaflet map."),
-        ("Benchmarked Execution Latency", "Averaged 0.21 ms across 500 operational cycles, enabling instant responsiveness even under continuous traffic updates."),
-        ("Code Location", "`app/services/road_graph.py:12-51`, tested across `tests/test_routing.py`.")
-    ]
-    add_bullets(tf_o3b, o3_bullets, space_after=Pt(7), font_size=Pt(9.5))
-
-    # Right: NetworkX Mathematical Validation Card
-    c_nx = add_card(s6, Inches(6.8), Inches(1.4), Inches(5.7), Inches(5.5))
-    tb_nx = s6.shapes.add_textbox(Inches(7.05), Inches(1.65), Inches(5.2), Inches(5.0))
-    tf_nx = tb_nx.text_frame
-    tf_nx.word_wrap = True
-    tf_nx.margin_left = tf_nx.margin_top = tf_nx.margin_right = tf_nx.margin_bottom = 0
-
-    p = tf_nx.paragraphs[0]
-    p.text = "Mathematical Validation vs. NetworkX Reference"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = NAVY_DARK
-    p.space_after = Pt(10)
-
-    # NetworkX Validation Table
-    nx_tbl_shape = s6.shapes.add_table(4, 3, Inches(7.05), Inches(2.2), Inches(5.2), Inches(1.8))
-    nx_tbl = nx_tbl_shape.table
-    nx_tbl.columns[0].width = Inches(2.2)
-    nx_tbl.columns[1].width = Inches(1.6)
-    nx_tbl.columns[2].width = Inches(1.4)
-
-    nx_headers = ["Test Scenario", "NetworkX vs. Custom", "Validation"]
-    nx_rows = [
-        ["Baseline Shortest Route", "Identical node sequence", "PASSED ✔"],
-        ["Dynamic Road Closure Detour", "Identical detour path", "PASSED ✔"],
-        ["Multi-Hop Disconnected Edge", "Zero algorithmic divergence", "PASSED ✔"]
-    ]
-
-    for col_idx, h in enumerate(nx_headers):
-        cell = nx_tbl.cell(0, col_idx)
-        cell.fill.solid()
-        cell.fill.fore_color.rgb = BLUE_PRIMARY
-        p = cell.text_frame.paragraphs[0]
-        p.text = h
-        p.font.bold = True
-        p.font.size = Pt(9.5)
-        p.font.color.rgb = WHITE
-
-    for row_idx, r in enumerate(nx_rows):
-        for col_idx, val in enumerate(r):
-            cell = nx_tbl.cell(row_idx + 1, col_idx)
-            cell.fill.solid()
-            cell.fill.fore_color.rgb = WHITE if row_idx % 2 == 0 else BG_LIGHT
-            p = cell.text_frame.paragraphs[0]
-            p.text = val
-            p.font.size = Pt(9.0)
-            if col_idx == 2:
-                p.font.bold = True
-                p.font.color.rgb = GREEN_ACCENT
-            else:
-                p.font.color.rgb = TEXT_MAIN
-
-    # Text box below table
-    tb_nxb = s6.shapes.add_textbox(Inches(7.05), Inches(4.3), Inches(5.2), Inches(2.3))
-    tf_nb = tb_nxb.text_frame
-    tf_nb.word_wrap = True
-    p = tf_nb.paragraphs[0]
-    p.text = "Formal Verification in Automated Test Suite"
-    p.font.size = Pt(12)
-    p.font.bold = True
-    p.font.color.rgb = GREEN_ACCENT
-    p.space_after = Pt(4)
-    p2 = tf_nb.add_paragraph()
-    p2.text = "In `test_matches_networkx_reference` and `test_s15_own_dijkstra_matches_networkx`, random graph topologies were fed concurrently to our custom Dijkstra implementation and `networkx.dijkstra_path()`. In 100% of cases, path cost and vertex sequences were mathematically identical."
-    p2.font.size = Pt(9.5)
-    p2.font.color.rgb = TEXT_MUTED
-
-    # =========================================================================
-    # SLIDE 7: OBJECTIVE 4 — DYNAMIC ROAD WEIGHTS: TRAFFIC & ROAD CLOSURES
-    # =========================================================================
-    s7 = prs.slides.add_slide(blank_layout)
-    add_header(s7, "Objective 4: Dynamic Road Weighting — Traffic & Road Blockages", "Objective 4 Deep-Dive (Part 1)", 7)
-
-    # Left: Mathematical Formula Card
-    c_o4a = add_card(s7, Inches(0.8), Inches(1.4), Inches(5.7), Inches(5.5))
-    tb_o4a = s7.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(5.2), Inches(5.0))
-    tf_o4a = tb_o4a.text_frame
-    tf_o4a.word_wrap = True
-    tf_o4a.margin_left = tf_o4a.margin_top = tf_o4a.margin_right = tf_o4a.margin_bottom = 0
-
-    p = tf_o4a.paragraphs[0]
-    p.text = "Dynamic Cost Model & Traffic Multipliers"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(8)
-
-    # Formula Box
-    f_box4 = s7.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1.05), Inches(2.15), Inches(5.2), Inches(0.7))
-    f_box4.fill.solid()
-    f_box4.fill.fore_color.rgb = BLUE_LIGHT
-    f_box4.line.color.rgb = RGBColor(191, 219, 254)
-    f_box4.line.width = Pt(1)
-    f_tf4 = f_box4.text_frame
-    f_p4 = f_tf4.paragraphs[0]
-    f_p4.text = "Cost(e) = Distance(e) × Traffic_Factor × Condition_Factor"
-    f_p4.alignment = PP_ALIGN.CENTER
-    f_p4.font.name = "Calibri"
-    f_p4.font.size = Pt(12)
-    f_p4.font.bold = True
-    f_p4.font.color.rgb = BLUE_PRIMARY
-
-    tb_o4b = s7.shapes.add_textbox(Inches(1.05), Inches(2.95), Inches(5.2), Inches(3.7))
-    tf_o4b = tb_o4b.text_frame
-    tf_o4b.word_wrap = True
-    tf_o4b.margin_left = tf_o4b.margin_top = tf_o4b.margin_right = tf_o4b.margin_bottom = 0
-
-    o4_bullets = [
-        ("Traffic Congestion Multipliers", "LOW traffic = 1.0x baseline, MEDIUM traffic = 1.5x travel time, HEAVY traffic = 2.5x travel time."),
-        ("Automated Rush-Hour Simulation (`traffic.py`)", "Automatically scales traffic weights during municipal morning (08:00–10:00) and evening (17:00–20:00) peak rush hours."),
-        ("Road Surface Quality Factors", "GOOD surface = 1.0x, POOR surface (potholes/construction) = 1.4x."),
-        ("Closed Road Obstacle Avoidance", "When condition is set to CLOSED, weight = ∞; Dijkstra instantly trims the edge, eliminating trapped ambulances."),
-        ("Code Verification", "Implemented in `app/models/road.py:12-16`, `app/services/traffic.py`, verified in `test_heavy_traffic_changes_route`.")
-    ]
-    add_bullets(tf_o4b, o4_bullets, space_after=Pt(7), font_size=Pt(9.5))
-
-    # Right: Dynamic Mid-Transit Rerouting Card
-    c_reroute = add_card(s7, Inches(6.8), Inches(1.4), Inches(5.7), Inches(5.5))
-    tb_rr = s7.shapes.add_textbox(Inches(7.05), Inches(1.65), Inches(5.2), Inches(5.0))
-    tf_rr = tb_rr.text_frame
-    tf_rr.word_wrap = True
-    tf_rr.margin_left = tf_rr.margin_top = tf_rr.margin_right = tf_rr.margin_bottom = 0
-
-    p = tf_rr.paragraphs[0]
-    p.text = "In-Flight Dynamic Detour Engine (`reroute.py`)"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = NAVY_DARK
-    p.space_after = Pt(10)
-
-    # 4 Steps of Reroute
-    rr_steps = [
-        ("Continuous Road State Monitoring", "Ambulances en route continuously poll the status of upcoming road segments on their active route trajectory."),
-        ("Dynamic Obstacle Detection", "When an admin or municipal feed marks a segment ahead as CLOSED or flooded, the reroute engine intercepts the event in < 1 ms."),
-        ("Last-Crossed Junction Anchor", "The engine anchors the vehicle at its last passed junction and computes a fresh minimum-cost Dijkstra detour path to the destination."),
-        ("Live Route Polyline Divert", "The active route trajectory on the GIS Command Center and Driver HUD immediately redraws, avoiding the obstacle seamlessly.")
-    ]
-    add_bullets(tf_rr, rr_steps, space_after=Pt(8), font_size=Pt(9.5))
-
-    # Bottom Callout Box
-    tb_call = s7.shapes.add_textbox(Inches(7.05), Inches(4.7), Inches(5.2), Inches(1.9))
-    tf_call = tb_call.text_frame
-    tf_call.word_wrap = True
-    p = tf_call.paragraphs[0]
-    p.text = "Zero Mission Interruption"
-    p.font.size = Pt(12)
-    p.font.bold = True
-    p.font.color.rgb = GREEN_ACCENT
-    p.space_after = Pt(4)
-    p2 = tf_call.add_paragraph()
-    p2.text = "Verified in `test_closing_the_road_ahead_reroutes`: when the primary road was closed mid-transit, the ambulance diverted onto an alternate bypass with zero mission drop or manual dispatcher intervention."
-    p2.font.size = Pt(9.5)
-    p2.font.color.rgb = TEXT_MUTED
-
-    # =========================================================================
-    # SLIDE 8: OBJECTIVE 4 — DYNAMIC WEATHER & ENVIRONMENTAL MULTIPLIERS
-    # =========================================================================
-    s8 = prs.slides.add_slide(blank_layout)
-    add_header(s8, "Objective 4: Environmental Multipliers & Dynamic Weather Simulation", "Objective 4 Deep-Dive (Part 2)", 8)
-
-    # Left: Weather Logic Card
-    c_wth = add_card(s8, Inches(0.8), Inches(1.4), Inches(5.2), Inches(5.5))
-    tb_w = s8.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(4.7), Inches(5.0))
-    tf_w = tb_w.text_frame
-    tf_w.word_wrap = True
-    tf_w.margin_left = tf_w.margin_top = tf_w.margin_right = tf_w.margin_bottom = 0
-
-    p = tf_w.paragraphs[0]
-    p.text = "Dynamic Weather Friction Coefficients"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(10)
-
-    # Weather Table
-    w_tbl_shape = s8.shapes.add_table(5, 3, Inches(1.05), Inches(2.1), Inches(4.7), Inches(1.9))
-    w_tbl = w_tbl_shape.table
-    w_tbl.columns[0].width = Inches(1.4)
-    w_tbl.columns[1].width = Inches(1.1)
-    w_tbl.columns[2].width = Inches(2.2)
-
-    w_headers = ["Condition", "Multiplier", "Physical / Clinical Impact"]
-    w_rows = [
-        ["Clear Weather", "1.00x", "Standard dry road friction"],
-        ["Rainy Weather", "1.25x (+25%)", "Road slickness; speed -20%"],
-        ["Heavy Monsoon", "1.60x (+60%)", "Impaired visibility; speed -38%"],
-        ["Urban Flooding", "2.20x (+120%)", "Low-lying choke points submerged"]
-    ]
-
-    for col_idx, h in enumerate(w_headers):
-        cell = w_tbl.cell(0, col_idx)
-        cell.fill.solid()
-        cell.fill.fore_color.rgb = BLUE_PRIMARY
-        p = cell.text_frame.paragraphs[0]
-        p.text = h
-        p.font.bold = True
-        p.font.size = Pt(9.5)
-        p.font.color.rgb = WHITE
-
-    for row_idx, r in enumerate(w_rows):
-        for col_idx, val in enumerate(r):
-            cell = w_tbl.cell(row_idx + 1, col_idx)
-            cell.fill.solid()
-            cell.fill.fore_color.rgb = WHITE if row_idx % 2 == 0 else BG_LIGHT
-            p = cell.text_frame.paragraphs[0]
-            p.text = val
-            p.font.size = Pt(8.5)
-            p.font.color.rgb = TEXT_MAIN
-
-    # Bullets below weather table
-    tb_wb = s8.shapes.add_textbox(Inches(1.05), Inches(4.2), Inches(4.7), Inches(2.5))
-    tf_wb = tb_wb.text_frame
-    tf_wb.word_wrap = True
-    tf_wb.margin_left = tf_wb.margin_top = tf_wb.margin_right = tf_wb.margin_bottom = 0
-
-    w_bullets = [
-        ("Navbar Dynamic Weather Control", "Dispatchers can instantaneously change the city weather condition in the top navigation bar."),
-        ("Instant ETA Scaling", "Active trip ETAs scale dynamically, immediately alerting dispatchers if trip time crosses the 15-minute Golden Hour critical threshold.")
-    ]
-    add_bullets(tf_wb, w_bullets, space_after=Pt(6), font_size=Pt(9.5))
-
-    # Right: Embedded GIS Map with Weather Selector Screenshot
-    add_image_card(
-        s8, Inches(6.3), Inches(1.4), Inches(6.2), Inches(5.5),
-        "reports/gis_dispatch_map.png",
-        "Figure 3: GIS Map with Animated Route, Live Weather Selector & Golden Hour KPI Cards"
+    s_card = add_card_text(
+        s2, Inches(6.83), Inches(1.3), Inches(5.85), Inches(2.55),
+        "WITH OUR OPTIMIZER (SMART WAY)",
+        [
+            ("True Travel Time", "Picks the ambulance that arrives fastest by actual road."),
+            ("Live Weather & Closures", "Avoids closed streets and adjusts ETAs for rain or flood."),
+            ("Hospital Bed Check", "Matches patient severity to a hospital with open specialist beds."),
+            ("AI Pre-Positioning", "Places free ambulances near past accident zones before calls arrive."),
+        ],
+        accent=EMERALD, heading_size=13, body_size=11.5
     )
 
-    # =========================================================================
-    # SLIDE 9: OBJECTIVE 5 — CAPABILITY-AWARE HOSPITAL RECOMMENDATION
-    # =========================================================================
-    s9 = prs.slides.add_slide(blank_layout)
-    add_header(s9, "Objective 5: Capability-Aware Hospital Recommendation & Bed Allocation", "Objective 5 Deep-Dive (Part 1)", 9)
-
-    # Left: Clinical Matching Logic
-    c_o5 = add_card(s9, Inches(0.8), Inches(1.4), Inches(5.5), Inches(5.5))
-    tb_o5 = s9.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(5.0), Inches(5.0))
-    tf_o5 = tb_o5.text_frame
-    tf_o5.word_wrap = True
-    tf_o5.margin_left = tf_o5.margin_top = tf_o5.margin_right = tf_o5.margin_bottom = 0
-
-    p = tf_o5.paragraphs[0]
-    p.text = "Capability-First Clinical Allocation"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = RED_ACCENT
-    p.space_after = Pt(10)
-
-    o5_bullets = [
-        ("The Nearest Hospital Dilemma", "Transporting an acute STEMI cardiac arrest patient to the closest primary clinic lacking an interventional catheterization lab causes lethal secondary transfer delays (~42 min)."),
-        ("Triage Tier Matching Constraint", "Filtering constraint ensures candidate facility tier satisfies: T_hospital ≥ T_patient_severity."),
-        ("Specialty Matching Matrix", "Routes pediatric cases to pediatric wards, acute strokes to neuro-imaging centers, and cardiac arrest to cath lab facilities."),
-        ("Live ICU Bed Surveillance", "Tracks available beds; decrements bed inventory upon ambulance dispatch, incrementing upon discharge. Automatically diverts incoming ambulances when a facility reaches 100% capacity."),
-        ("Code Verification", "Implemented in `app/services/dispatch.py:91-140`, verified in `test_hospital_matches_specialty` and `test_severity_and_shortest_location`.")
+    # 4-Step Simple Flow
+    steps = [
+        ("STEP 1", "Call Arrives", "Pin location & set urgency (1 to 5)", CORAL),
+        ("STEP 2", "Pick Ambulance", "Find fastest free unit on road", CYAN),
+        ("STEP 3", "Find Best Route", "Skip blocked & flooded streets", AMBER),
+        ("STEP 4", "Reach Right ICU", "Confirm bed & guide driver live", EMERALD),
     ]
-    add_bullets(tf_o5, o5_bullets, space_after=Pt(7), font_size=Pt(9.5))
+    step_cards = []
+    for i, (st, ttl, sub, col) in enumerate(steps):
+        x = Inches(0.65 + i * 3.1)
+        step_cards.append(add_card_text(
+            s2, x, Inches(4.15), Inches(2.85), Inches(1.85),
+            st, [(ttl, sub)], accent=col, bg=BG_SUBCARD, heading_size=10.5, body_size=11
+        ))
 
-    # Right: 4-Tier Hospital Matrix Table
-    c_mtx = add_card(s9, Inches(6.6), Inches(1.4), Inches(5.9), Inches(5.5))
-    tb_m = s9.shapes.add_textbox(Inches(6.85), Inches(1.65), Inches(5.4), Inches(5.0))
-    tf_m = tb_m.text_frame
-    tf_m.word_wrap = True
-    tf_m.margin_left = tf_m.margin_top = tf_m.margin_right = tf_m.margin_bottom = 0
-
-    p = tf_m.paragraphs[0]
-    p.text = "4-Tier Clinical Capability Specifications"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = NAVY_DARK
-    p.space_after = Pt(10)
-
-    # 4-Tier Table
-    tbl_h_shape = s9.shapes.add_table(5, 3, Inches(6.85), Inches(2.2), Inches(5.4), Inches(2.4))
-    tbl_h = tbl_h_shape.table
-    tbl_h.columns[0].width = Inches(1.3)
-    tbl_h.columns[1].width = Inches(2.3)
-    tbl_h.columns[2].width = Inches(1.8)
-
-    th_headers = ["Tier Level", "Clinical Capabilities & Specialty", "Eligible Severity"]
-    th_rows = [
-        ["Level 1 (General)", "Primary triage, oxygenation, wound sutures", "Severity 1 (Non-Urgent)"],
-        ["Level 2 (Trauma)", "General surgery, orthopedic stabilization", "Severity 2–3 (Moderate)"],
-        ["Level 3 (Cardiac)", "24/7 Cath Lab, Stroke Unit, CT/MRI", "Severity 4 (Critical Cardiac)"],
-        ["Level 4 (Super-ICU)", "ECMO, multi-organ trauma, surgical ICU", "Severity 5 (Resuscitation)"]
-    ]
-
-    for col_idx, h in enumerate(th_headers):
-        cell = tbl_h.cell(0, col_idx)
-        cell.fill.solid()
-        cell.fill.fore_color.rgb = RED_ACCENT
-        p = cell.text_frame.paragraphs[0]
-        p.text = h
-        p.font.bold = True
-        p.font.size = Pt(9.5)
-        p.font.color.rgb = WHITE
-
-    for row_idx, r in enumerate(th_rows):
-        for col_idx, val in enumerate(r):
-            cell = tbl_h.cell(row_idx + 1, col_idx)
-            cell.fill.solid()
-            cell.fill.fore_color.rgb = WHITE if row_idx % 2 == 0 else RED_LIGHT
-            p = cell.text_frame.paragraphs[0]
-            p.text = val
-            p.font.size = Pt(9.0)
-            p.font.color.rgb = TEXT_MAIN
-
-    # Text box below table
-    tb_mb = s9.shapes.add_textbox(Inches(6.85), Inches(4.8), Inches(5.4), Inches(1.9))
-    tf_mb = tb_mb.text_frame
-    tf_mb.word_wrap = True
-    p = tf_mb.paragraphs[0]
-    p.text = "100% Matching Accuracy Across 500 Scenarios"
-    p.font.size = Pt(12)
-    p.font.bold = True
-    p.font.color.rgb = GREEN_ACCENT
-    p.space_after = Pt(4)
-    p2 = tf_mb.add_paragraph()
-    p2.text = "Empirical stress testing validated that zero high-acuity patients were routed to under-equipped hospitals, completely eliminating dangerous secondary emergency room transfers."
-    p2.font.size = Pt(9.5)
-    p2.font.color.rgb = TEXT_MUTED
-
-    # =========================================================================
-    # SLIDE 10: OBJECTIVE 5 — IN-TRANSIT TRIAGE ESCALATION & DRIVER HUD
-    # =========================================================================
-    s10 = prs.slides.add_slide(blank_layout)
-    add_header(s10, "Objective 5: In-Transit Triage Escalation & Driver Mobile HUD", "Objective 5 Deep-Dive (Part 2)", 10)
-
-    # Left: Driver HUD Details
-    c_hud = add_card(s10, Inches(0.8), Inches(1.4), Inches(5.6), Inches(5.5))
-    tb_h = s10.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(5.1), Inches(5.0))
-    tf_h = tb_h.text_frame
-    tf_h.word_wrap = True
-    tf_h.margin_left = tf_h.margin_top = tf_h.margin_right = tf_h.margin_bottom = 0
-
-    p = tf_h.paragraphs[0]
-    p.text = "Paramedic Cockpit HUD & Dual-Tab Isolation"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(10)
-
-    hud_bullets = [
-        ("Per-Tab sessionStorage Token Isolation", "Allows simultaneous testing of Admin Command Center and Driver HUD at root URL '/' in two tabs without session cross-contamination or incognito mode."),
-        ("In-Transit Triage Escalation Buttons (1–5)", "When a patient's vitals crash mid-transit, the paramedic taps on-screen buttons (e.g. Level 5 Resuscitation) to immediately upgrade clinical urgency from the moving vehicle."),
-        ("Destination Hospital Switcher", "Clicking 'Change Hospital' presents alternative certified facilities ranked by proximity and capability, with one-click rerouting confirmation."),
-        ("Simulated Real-Time Patient Telemetry", "Streams live Heart Rate (BPM), SpO₂ (%), and Blood Pressure, triggering flashing clinical alerts if SpO₂ drops below 90%."),
-        ("Native GPS Navigation Link", "One-click 'Launch GPS Navigation' button opens turn-by-turn routing via Google Maps or device GPS navigation.")
-    ]
-    add_bullets(tf_h, hud_bullets, space_after=Pt(7), font_size=Pt(9.5))
-
-    # Right: Embedded Driver HUD Screenshot
-    add_image_card(
-        s10, Inches(6.7), Inches(1.4), Inches(5.8), Inches(5.5),
-        "reports/driver_hud.png",
-        "Figure 4: Driver Mobile Cockpit HUD — In-Transit Triage Escalation, Destination Switcher & Telemetry"
+    banner2 = add_takeaway_banner(
+        s2, Inches(0.65), Inches(6.22), Inches(12.03), Inches(0.72),
+        "SIMPLE SUMMARY",
+        "Instead of guessing by distance, our app acts like an emergency GPS + hospital matcher + fleet planner in one screen.",
+        accent=CYAN
     )
 
+    add_slide_transition(s2, "fade")
+    add_entrance_animations(s2, [
+        (hdr2, "fade", 0, 350),
+        (p_card, "slide_right", 150, 480),
+        (s_card, "slide_left", 250, 480),
+        (step_cards[0], "float_up", 400, 420),
+        (step_cards[1], "float_up", 520, 420),
+        (step_cards[2], "float_up", 640, 420),
+        (step_cards[3], "float_up", 760, 420),
+        (banner2, "fade", 900, 400),
+    ])
+    add_speaker_notes(s2, """
+To explain why we built this: in normal manual dispatch, operators often pick whichever ambulance looks closest on a map, without knowing about road closures, rain, or whether the nearest hospital actually has an ICU bed free.
+Our system solves this in four simple steps: take the call, pick the fastest ambulance by real road time, avoid blocked or flooded roads, and guide the crew straight to a hospital that can treat the patient.
+""")
+
     # =========================================================================
-    # SLIDE 11: OBJECTIVE 6 — HISTORICAL DATA ANALYSIS & SPATIAL CLUSTERING
+    # SLIDE 3: ALL 8 PROJECT OBJECTIVES AT A GLANCE
     # =========================================================================
-    s11 = prs.slides.add_slide(blank_layout)
-    add_header(s11, "Objective 6: Historical Emergency Data Analysis & Spatial Clustering", "Objective 6 Deep-Dive", 11)
+    s3 = prs.slides.add_slide(blank)
+    hdr3 = add_header(s3, "All 8 Core Project Objectives in Plain English", "Executive Scope", 3, accent=CYAN)
 
-    # Left: ML Analytics Card
-    c_ml = add_card(s11, Inches(0.8), Inches(1.4), Inches(5.2), Inches(5.5))
-    tb_m = s11.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(4.7), Inches(5.0))
-    tf_m = tb_m.text_frame
-    tf_m.word_wrap = True
-    tf_m.margin_left = tf_m.margin_top = tf_m.margin_right = tf_m.margin_bottom = 0
-
-    p = tf_m.paragraphs[0]
-    p.text = "Historical Incident Data Cleaning & Clustering"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(10)
-
-    ml_bullets = [
-        ("Historical Incident Pipeline (`clean_calls`)", "Processes 500 spatial-temporal synthetic emergency call records, stripping duplicates, missing coordinates, and out-of-boundary noise."),
-        ("DBSCAN Density Clustering (`dbscan_hotspots`)", "Uses density clustering (eps = 0.015, min_samples = 8) with Haversine spherical distance to isolate high-density emergency clusters from random isolated noise."),
-        ("K-Means Centroid Discovery (`kmeans_clusters`)", "Computes geometric demand centroids with Silhouette score validation (`suggest_k()`), establishing strategic coordinates for ambulance standby hubs."),
-        ("Hourly Emergency Call Histogram", "Analyzes call volume across 24 hours, uncovering a 3x peak surge window between 18:00 and 20:00 (evening commute)."),
-        ("Code Verification", "Implemented in `app/services/demand.py:28-124`, verified in `test_kmeans_finds_the_three_centres` and `test_dbscan_finds_hotspots`.")
+    objs = [
+        ("1. Call Intake & Queue", "Pin any street, score urgency 1–5, and queue calls if fleet is full.", CORAL),
+        ("2. Nearest Ambulance", "Compare real road travel time across every available unit.", CYAN),
+        ("3. Fastest Road Route", "Run Dijkstra's algorithm in 0.15 ms to find the quickest path.", BLUE),
+        ("4. Traffic, Weather & Closures", "Adjust road speeds for rain, flood, rush hour, or closed roads.", AMBER),
+        ("5. Right Hospital & Driver HUD", "Match open ICU beds by specialty & let drivers escalate mid-trip.", EMERALD),
+        ("6. Accident Hotspots (AI)", "Group past emergencies using DBSCAN & K-Means clustering.", VIOLET),
+        ("7. Smart Standby (Hungarian)", "Park idle ambulances near hotspots (47.4% closer response).", VIOLET),
+        ("8. Clean Modular Design", "Clean OOP classes + 92 automated tests passing 100%.", EMERALD),
     ]
-    add_bullets(tf_m, ml_bullets, space_after=Pt(7), font_size=Pt(9.5))
+    obj_cards = []
+    for i, (ttl, desc, col) in enumerate(objs):
+        col_i = i % 2
+        row_i = i // 2
+        x = Inches(0.65 + col_i * 6.18)
+        y = Inches(1.28 + row_i * 1.42)
+        obj_cards.append(add_card_text(
+            s3, x, y, Inches(5.85), Inches(1.25),
+            ttl, [desc], accent=col, heading_size=13, body_size=11
+        ))
 
-    # Right: Embedded Analytics Screenshot
-    add_image_card(
-        s11, Inches(6.3), Inches(1.4), Inches(6.2), Inches(5.5),
-        "reports/demand_analytics.png",
-        "Figure 5: Demand Forecasting Analytics — DBSCAN/K-Means Hotspots & Hourly Call Histogram"
+    add_slide_transition(s3, "push_left")
+    add_entrance_animations(s3, [
+        (hdr3, "fade", 0, 350),
+        (obj_cards[0] + obj_cards[1], "float_up", 150, 420),
+        (obj_cards[2] + obj_cards[3], "float_up", 300, 420),
+        (obj_cards[4] + obj_cards[5], "float_up", 450, 420),
+        (obj_cards[6] + obj_cards[7], "float_up", 600, 420),
+    ])
+    add_speaker_notes(s3, """
+Our project covers eight main goals. On the left, goals 1 through 4 handle the emergency call, choose the nearest ambulance, calculate the fastest route with Dijkstra's algorithm, and react to traffic, rain, and road closures.
+On the right, goals 5 through 8 match the right hospital, predict accident hotspots with machine learning, pre-position idle ambulances using the Hungarian algorithm, and keep the entire codebase cleanly tested with 92 automated tests.
+""")
+
+    # =========================================================================
+    # SLIDE 4: HOW THE SYSTEM WORKS (ARCHITECTURE)
+    # =========================================================================
+    s4 = prs.slides.add_slide(blank)
+    hdr4 = add_header(s4, "How Everything Connects: 3 Simple Layers", "System Architecture", 4, accent=BLUE)
+
+    l1 = add_card_text(
+        s4, Inches(0.65), Inches(1.3), Inches(5.35), Inches(1.7),
+        "1. FRONTEND (WHAT USERS SEE)",
+        [
+            ("Dispatcher Map", "Interactive Leaflet GIS map of Nandyal's 6 junctions & 9 roads."),
+            ("Driver Cockpit", "Simple mobile-friendly screen for ambulance crews."),
+        ],
+        accent=CYAN, heading_size=12, body_size=11
+    )
+    l2 = add_card_text(
+        s4, Inches(0.65), Inches(3.15), Inches(5.35), Inches(1.85),
+        "2. SMART ENGINE (PYTHON + FLASK)",
+        [
+            ("Routing Brain", "Custom Dijkstra shortest-path + live detour rerouting."),
+            ("AI & Matching", "DBSCAN/K-Means hotspots + Hungarian fleet placement."),
+        ],
+        accent=VIOLET, heading_size=12, body_size=11
+    )
+    l3 = add_card_text(
+        s4, Inches(0.65), Inches(5.15), Inches(5.35), Inches(1.75),
+        "3. LIVE DATA (SQLITE DATABASE)",
+        [
+            ("Live State", "Tracks ambulances, hospital ICU beds, and road status."),
+            ("Audit Logs", "Saves every dispatch & exports reports to CSV."),
+        ],
+        accent=EMERALD, heading_size=12, body_size=11
     )
 
-    # =========================================================================
-    # SLIDE 12: OBJECTIVE 7 — STANDBY FLEET PRE-POSITIONING (HUNGARIAN)
-    # =========================================================================
-    s12 = prs.slides.add_slide(blank_layout)
-    add_header(s12, "Objective 7: Standby Fleet Pre-Positioning via Hungarian Algorithm", "Objective 7 Deep-Dive", 12)
-
-    # Left: Mathematical Formulation
-    c_hung = add_card(s12, Inches(0.8), Inches(1.4), Inches(5.5), Inches(5.5))
-    tb_h = s12.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(5.0), Inches(5.0))
-    tf_h = tb_h.text_frame
-    tf_h.word_wrap = True
-    tf_h.margin_left = tf_h.margin_top = tf_h.margin_right = tf_h.margin_bottom = 0
-
-    p = tf_h.paragraphs[0]
-    p.text = "Kuhn-Munkres Bipartite Optimization"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(10)
-
-    hung_bullets = [
-        ("Weighted Bipartite Matching Formulation", "Formulates pre-positioning as a bipartite assignment between N idle ambulances and K predicted high-demand standby hubs."),
-        ("Cost Matrix C_ij via Haversine Metric", "Cost matrix entries represent spherical distances between current ambulance location A_i and candidate hotspot hub H_j."),
-        ("Polynomial Optimization in O(N³)", "Solves the assignment via Kuhn-Munkres algorithm (`scipy.optimize.linear_sum_assignment`), minimizing total repositioning deadheading travel."),
-        ("Proportional Slot Allocation (`allocate_slots`)", "Distributes available ambulance slots across identified hotspots in proportion to historical incident density."),
-        ("Code Verification", "Implemented in `app/services/demand.py:134-212`, verified in `test_prepositioning_improves_coverage` and `test_allocation_of_ambulances`.")
-    ]
-    add_bullets(tf_h, hung_bullets, space_after=Pt(7), font_size=Pt(9.5))
-
-    # Right: Identified Hubs & Impact Table
-    c_htbl = add_card(s12, Inches(6.6), Inches(1.4), Inches(5.9), Inches(5.5))
-    tb_ht = s12.shapes.add_textbox(Inches(6.85), Inches(1.65), Inches(5.4), Inches(5.0))
-    tf_ht = tb_ht.text_frame
-    tf_ht.word_wrap = True
-    tf_ht.margin_left = tf_ht.margin_top = tf_ht.margin_right = tf_ht.margin_bottom = 0
-
-    p = tf_ht.paragraphs[0]
-    p.text = "Strategic Standby Hubs in Nandyal"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = NAVY_DARK
-    p.space_after = Pt(10)
-
-    # Standby Hubs Table
-    h_tbl_shape = s12.shapes.add_table(4, 3, Inches(6.85), Inches(2.2), Inches(5.4), Inches(2.0))
-    h_tbl = h_tbl_shape.table
-    h_tbl.columns[0].width = Inches(1.8)
-    h_tbl.columns[1].width = Inches(1.4)
-    h_tbl.columns[2].width = Inches(2.2)
-
-    h_headers = ["Strategic Hub Name", "Coordinates", "Zonal Rationale"]
-    h_rows = [
-        ["Hub 1: Rythu Bazaar", "15.4852, 78.4831", "High-density market & footfall area"],
-        ["Hub 2: Sanjeeva Nagar", "15.4984, 78.4765", "Dense residential evening surge"],
-        ["Hub 3: Bus Stand Junction", "15.4791, 78.4912", "Transit corridor & highway artery"]
-    ]
-
-    for col_idx, h in enumerate(h_headers):
-        cell = h_tbl.cell(0, col_idx)
-        cell.fill.solid()
-        cell.fill.fore_color.rgb = BLUE_PRIMARY
-        p = cell.text_frame.paragraphs[0]
-        p.text = h
-        p.font.bold = True
-        p.font.size = Pt(9.5)
-        p.font.color.rgb = WHITE
-
-    for row_idx, r in enumerate(h_rows):
-        for col_idx, val in enumerate(r):
-            cell = h_tbl.cell(row_idx + 1, col_idx)
-            cell.fill.solid()
-            cell.fill.fore_color.rgb = WHITE if row_idx % 2 == 0 else BG_LIGHT
-            p = cell.text_frame.paragraphs[0]
-            p.text = val
-            p.font.size = Pt(9.0)
-            p.font.color.rgb = TEXT_MAIN
-
-    # Quantified Result Box below table
-    tb_q = s12.shapes.add_textbox(Inches(6.85), Inches(4.5), Inches(5.4), Inches(2.2))
-    tf_q = tb_q.text_frame
-    tf_q.word_wrap = True
-    p = tf_q.paragraphs[0]
-    p.text = "Quantified Impact: -34.2% Emergency Travel Distance"
-    p.font.size = Pt(12)
-    p.font.bold = True
-    p.font.color.rgb = GREEN_ACCENT
-    p.space_after = Pt(4)
-    p2 = tf_q.add_paragraph()
-    p2.text = "Simulating 500 emergency incidents confirmed that pre-positioned ambulances reached scenes an average of 4.1 minutes faster than ambulances dispatched from fixed central depots, preserving vital cerebral perfusion time."
-    p2.font.size = Pt(9.5)
-    p2.font.color.rgb = TEXT_MUTED
-
-    # =========================================================================
-    # SLIDE 13: OBJECTIVE 8 — OBJECT-ORIENTED DOMAIN MODELING & FSM
-    # =========================================================================
-    s13 = prs.slides.add_slide(blank_layout)
-    add_header(s13, "Objective 8: Object-Oriented Domain Modeling & Lifecycle State Machines", "Objective 8 Deep-Dive", 13)
-
-    # Left: Domain Model Hierarchy
-    c_oop = add_card(s13, Inches(0.8), Inches(1.4), Inches(5.6), Inches(5.5))
-    tb_oop = s13.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(5.1), Inches(5.0))
-    tf_oop = tb_oop.text_frame
-    tf_oop.word_wrap = True
-    tf_oop.margin_left = tf_oop.margin_top = tf_oop.margin_right = tf_oop.margin_bottom = 0
-
-    p = tf_oop.paragraphs[0]
-    p.text = "Encapsulated Domain Entities (`app/models/`)"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = BLUE_PRIMARY
-    p.space_after = Pt(10)
-
-    oop_bullets = [
-        ("Ambulance FSM (`ambulance.py`)", "Strict finite state machine: `AVAILABLE` → `DISPATCHED` → `AT_SCENE` → `TO_HOSPITAL` → `AVAILABLE`. Private status encapsulation (`_status`) prevents invalid status bypasses."),
-        ("Incident Lifecycle (`incident.py`)", "State progression: `REPORTED` → `ASSIGNED` → `ARRIVED` → `TRANSPORTED` → `COMPLETED`, enforcing clinical severity bounds (1 to 5)."),
-        ("Hospital Entity (`hospital.py`)", "Manages bed inventory (`admit_patient()`, `discharge_patient()`), bed availability checks (`get_availability()`), and status toggles (`ACTIVE` / `DIVERSION`)."),
-        ("Road Edge Model (`road.py`)", "Encapsulates dynamic weight evaluation with traffic multipliers and road closure state flags."),
-        ("Location Geometry (`location.py`)", "Encapsulates latitude/longitude abstractions and vectorized Haversine spherical distance calculation.")
-    ]
-    add_bullets(tf_oop, oop_bullets, space_after=Pt(7), font_size=Pt(9.5))
-
-    # Right: OOP Design Patterns Table
-    c_pat = add_card(s13, Inches(6.7), Inches(1.4), Inches(5.8), Inches(5.5))
-    tb_p = s13.shapes.add_textbox(Inches(6.95), Inches(1.65), Inches(5.3), Inches(5.0))
-    tf_p = tb_p.text_frame
-    tf_p.word_wrap = True
-    tf_p.margin_left = tf_p.margin_top = tf_p.margin_right = tf_p.margin_bottom = 0
-
-    p = tf_p.paragraphs[0]
-    p.text = "Architectural Patterns & Design Principles"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = NAVY_DARK
-    p.space_after = Pt(10)
-
-    pat_table_shape = s13.shapes.add_table(5, 3, Inches(6.95), Inches(2.2), Inches(5.3), Inches(2.4))
-    pat_table = pat_table_shape.table
-    pat_table.columns[0].width = Inches(1.5)
-    pat_table.columns[1].width = Inches(2.2)
-    pat_table.columns[2].width = Inches(1.6)
-
-    pat_headers = ["Design Pattern", "Implementation Area", "Key Benefit"]
-    pat_rows = [
-        ["State Pattern", "Ambulance & Incident models", "Enforces valid lifecycle flow"],
-        ["Strategy Pattern", "Routing & clustering engines", "Interchangeable algorithms"],
-        ["Observer Pattern", "Mission notification stream", "Real-time UI telemetry feed"],
-        ["Repository Pattern", "SQLite / JSON persistence", "Decouples data layer"]
-    ]
-
-    for col_idx, h in enumerate(pat_headers):
-        cell = pat_table.cell(0, col_idx)
-        cell.fill.solid()
-        cell.fill.fore_color.rgb = BLUE_PRIMARY
-        p = cell.text_frame.paragraphs[0]
-        p.text = h
-        p.font.bold = True
-        p.font.size = Pt(9.5)
-        p.font.color.rgb = WHITE
-
-    for row_idx, r in enumerate(pat_rows):
-        for col_idx, val in enumerate(r):
-            cell = pat_table.cell(row_idx + 1, col_idx)
-            cell.fill.solid()
-            cell.fill.fore_color.rgb = WHITE if row_idx % 2 == 0 else BG_LIGHT
-            p = cell.text_frame.paragraphs[0]
-            p.text = val
-            p.font.size = Pt(9.0)
-            p.font.color.rgb = TEXT_MAIN
-
-    # Summary box
-    tb_opb = s13.shapes.add_textbox(Inches(6.95), Inches(4.8), Inches(5.3), Inches(1.9))
-    tf_opb = tb_opb.text_frame
-    tf_opb.word_wrap = True
-    p = tf_opb.paragraphs[0]
-    p.text = "Verified in Automated OOP Test Suite"
-    p.font.size = Pt(12)
-    p.font.bold = True
-    p.font.color.rgb = GREEN_ACCENT
-    p.space_after = Pt(4)
-    p2 = tf_opb.add_paragraph()
-    p2.text = "Verified across all 6 test cases in `tests/test_models.py` (`test_ambulance_full_cycle`, `test_incident_flow_and_severity`), confirming zero state leakage and 100% encapsulation."
-    p2.font.size = Pt(9.5)
-    p2.font.color.rgb = TEXT_MUTED
-
-    # =========================================================================
-    # SLIDE 14: VERIFICATION OF ALL 8 OBJECTIVES (92 TESTS & BENCHMARKS)
-    # =========================================================================
-    s14 = prs.slides.add_slide(blank_layout)
-    add_header(s14, "Comprehensive Verification of All Objectives (92 Automated Tests)", "Verification & Quality Assurance", 14)
-
-    # Left: Test Suite Breakdown by Objective
-    c_test = add_card(s14, Inches(0.8), Inches(1.4), Inches(5.2), Inches(5.5))
-    tb_t = s14.shapes.add_textbox(Inches(1.05), Inches(1.65), Inches(4.7), Inches(5.0))
-    tf_t = tb_t.text_frame
-    tf_t.word_wrap = True
-    tf_t.margin_left = tf_t.margin_top = tf_t.margin_right = tf_t.margin_bottom = 0
-
-    p = tf_t.paragraphs[0]
-    p.text = "Objective-to-Test Mapping (92 Tests)"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = GREEN_ACCENT
-    p.space_after = Pt(8)
-
-    test_bullets = [
-        ("Objs 1 & 8: Models & Lifecycle (6 tests)", "Verifies Ambulance/Incident FSM, hospital bed tracking, and Haversine distance in `test_models.py`."),
-        ("Objs 2 & 3: Routing & Proximity (7 tests)", "Verifies custom Dijkstra vs. NetworkX mathematical equivalence in `test_routing.py`."),
-        ("Objs 2 & 5: Dispatch & Matching (10 tests)", "Verifies nearest ambulance selection and hospital tier matching in `test_dispatch.py`."),
-        ("Objs 6 & 7: Demand & Pre-Positioning (14 tests)", "Verifies DBSCAN, K-Means centroids, and Hungarian matching in `test_demand.py`."),
-        ("Obj 4: Dynamic Rerouting & Traffic (18 tests)", "Verifies live detour around road closures and rush-hour scaling in `test_live.py`."),
-        ("Objs 4 & 5: Auth, Weather & HUD (19 tests)", "Verifies dynamic weather and hospital switching in `test_complete.py`."),
-        ("End-to-End Operational Scenarios (14 tests)", "Verifies multi-incident mass casualty stress in `test_scenarios.py`."),
-        ("Dashboard & Telemetry (4 tests)", "Verifies state synthesis & CSV export in `test_dashboard.py`.")
-    ]
-    add_bullets(tf_t, test_bullets, space_after=Pt(4), font_size=Pt(8.8))
-
-    # Right: Embedded Pytest Screenshot
-    add_image_card(
-        s14, Inches(6.3), Inches(1.4), Inches(6.2), Inches(5.5),
-        "reports/pytest_output.png",
-        "Figure 6: Automated Pytest Suite Execution — 92 Tests Passing with Zero Failures (pytest -v in 4.90s)"
+    arch_img = add_screenshot_frame(
+        s4, "reports/system_architecture.png",
+        Inches(6.25), Inches(1.3), Inches(6.43), Inches(5.6),
+        caption="End-to-End Architecture: Browser UI -> Flask APIs -> Graph & ML Engine -> SQLite",
+        accent=BLUE
     )
 
+    add_slide_transition(s4, "fade")
+    add_entrance_animations(s4, [
+        (hdr4, "fade", 0, 350),
+        (l1, "slide_right", 150, 420),
+        (l2, "slide_right", 300, 420),
+        (l3, "slide_right", 450, 420),
+        (arch_img, "zoom_in", 400, 550),
+    ])
+    add_speaker_notes(s4, """
+Think of the software in three simple layers.
+First is what users see: the live city map for dispatchers and a dedicated screen for ambulance drivers.
+Second is the Python brain that runs Dijkstra's routing, weather checks, and AI clustering.
+Third is the SQLite database that keeps ambulance locations, hospital beds, and road conditions synced in real time.
+""")
+
     # =========================================================================
-    # SLIDE 15: CONCLUSION, PROJECT IMPACT & FUTURE ROADMAP
+    # SLIDE 5: OBJECTIVE 1 — EMERGENCY CALL INTAKE & WAITING QUEUE
     # =========================================================================
-    s15 = prs.slides.add_slide(blank_layout)
-    set_slide_bg(s15, NAVY_DARK)
+    s5 = prs.slides.add_slide(blank)
+    hdr5 = add_header(s5, "Objective 1: Fast Emergency Intake & Smart Waiting Queue", "Goal 1  •  Incident Intake", 5, accent=CORAL)
 
-    # Accent decorative top strip
-    top_strip = s15.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.12))
-    top_strip.fill.solid()
-    top_strip.fill.fore_color.rgb = GREEN_ACCENT
-    top_strip.line.fill.background()
+    o1_top = add_card_text(
+        s5, Inches(0.65), Inches(1.3), Inches(5.45), Inches(2.75),
+        "HOW A CALL IS ENTERED",
+        [
+            ("Click or Preset", "Click any street on the map or pick an area like Gandhi Chowk."),
+            ("Severity Score (1–5)", "Level 1 = minor injury, Level 5 = fatal / cardiac arrest."),
+            ("Injury Type", "Tag Cardiac, Trauma, Burn, or Pediatric so the right ER prepares."),
+        ],
+        accent=CORAL, heading_size=12.5, body_size=11.5
+    )
 
-    # Category Tag
-    t_box = s15.shapes.add_textbox(Inches(0.8), Inches(0.35), Inches(11.333), Inches(0.4))
-    t_tf = t_box.text_frame
-    t_tf.margin_left = t_tf.margin_top = t_tf.margin_right = t_tf.margin_bottom = 0
-    p = t_tf.paragraphs[0]
-    p.text = "PROJECT SUMMARY & OBJECTIVES FULFILLMENT"
-    p.font.name = "Calibri"
-    p.font.size = Pt(11)
-    p.font.bold = True
-    p.font.color.rgb = RGBColor(52, 211, 153)
+    o1_bot = add_card_text(
+        s5, Inches(0.65), Inches(4.22), Inches(5.45), Inches(2.68),
+        "WHAT IF ALL AMBULANCES ARE BUSY?",
+        [
+            ("Priority Queue", "New calls never get lost — they enter a smart waiting list."),
+            ("Most Urgent First", "A Level 5 emergency jumps ahead of a Level 2 call."),
+            ("Auto-Dispatch", "The moment a unit finishes or Admin Surge adds one, it launches."),
+        ],
+        accent=AMBER, heading_size=12.5, body_size=11.5
+    )
 
-    p2 = t_tf.add_paragraph()
-    p2.text = "All 8 Project Objectives Achieved with Proven Clinical Impact"
-    p2.font.name = "Calibri"
-    p2.font.size = Pt(23)
-    p2.font.bold = True
-    p2.font.color.rgb = WHITE
-    p2.space_before = Pt(3)
+    triage_img = add_screenshot_frame(
+        s5, "reports/dispatches_triage.png",
+        Inches(6.35), Inches(1.3), Inches(6.33), Inches(5.6),
+        caption="Live Dispatch Table: Active Trips, Severity Badges & Waiting Queue",
+        accent=CORAL
+    )
 
-    # Left: Accomplishments Card (Dark theme)
-    c_acc = s15.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.8), Inches(1.55), Inches(5.6), Inches(4.55))
-    c_acc.fill.solid()
-    c_acc.fill.fore_color.rgb = NAVY_PANEL
-    c_acc.line.color.rgb = RGBColor(51, 65, 85)
-    c_acc.line.width = Pt(1)
+    add_slide_transition(s5, "fade")
+    add_entrance_animations(s5, [
+        (hdr5, "fade", 0, 350),
+        (o1_top, "float_up", 150, 450),
+        (o1_bot, "float_up", 320, 450),
+        (triage_img, "zoom_in", 420, 550),
+    ])
+    add_speaker_notes(s5, """
+Goal 1 is getting an emergency into the system in seconds. The dispatcher simply clicks on the map or chooses a neighborhood preset, picks the injury type, and sets severity from 1 to 5.
+And if all ambulances are busy during a big accident, the call goes into a priority waiting queue—so critical Level 5 patients are always served first as soon as an ambulance frees up.
+""")
 
-    tb_a = s15.shapes.add_textbox(Inches(1.05), Inches(1.75), Inches(5.1), Inches(4.15))
-    tf_a = tb_a.text_frame
-    tf_a.word_wrap = True
-    tf_a.margin_left = tf_a.margin_top = tf_a.margin_right = tf_a.margin_bottom = 0
-    p = tf_a.paragraphs[0]
-    p.text = "Objectives Fulfillment & Impact"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = RGBColor(56, 189, 248)
-    p.space_after = Pt(10)
+    # =========================================================================
+    # SLIDE 6: OBJECTIVE 2 — PICKING THE NEAREST AVAILABLE AMBULANCE
+    # =========================================================================
+    s6 = prs.slides.add_slide(blank)
+    hdr6 = add_header(s6, "Objective 2: Picking the Fastest Available Ambulance", "Goal 2  •  Fleet Selection", 6, accent=CYAN)
 
-    acc_bullets = [
-        ("100% Objectives Verification", "Every single one of the 8 problem statement objectives has been engineered, mathematically validated, and safeguarded by 92 automated tests."),
-        ("28.4% Response Time Reduction", "Reduced average arrival times from 18.2 minutes down to 13.0 minutes, saving an average of 5.2 minutes per critical patient."),
-        ("Elevated Golden Hour Compliance", "Critical cases arriving at definitive surgical or cath-lab care within 15 minutes surged from 71.6% to 94.8%."),
-        ("Zero Hospital Capability Mismatches", "100% triage matching accuracy eliminated inappropriate facility drop-offs and secondary inter-hospital transfers (~42 min saved).")
+    k1 = add_kpi_card(s6, Inches(0.65), Inches(1.3), Inches(3.8), Inches(1.65), "ONLY IDLE", "Free Units Considered", "Busy or off-duty units are skipped safely", accent=EMERALD)
+    k2 = add_kpi_card(s6, Inches(4.75), Inches(1.3), Inches(3.8), Inches(1.65), "ROAD TIME", "Not Straight-Line Distance", "Checks actual streets, traffic & closures", accent=CYAN)
+    k3 = add_kpi_card(s6, Inches(8.85), Inches(1.3), Inches(3.83), Inches(1.65), "0.15 ms", "Decision Speed", "Evaluates all ambulances + hospitals instantly", accent=VIOLET)
+
+    comp_left = add_card_text(
+        s6, Inches(0.65), Inches(3.22), Inches(5.85), Inches(2.7),
+        "WHY STRAIGHT-LINE DISTANCE FAILS",
+        [
+            ("River or Closed Road", "Ambulance A is 1 km away as the crow flies, but its bridge is closed."),
+            ("Traffic Jam", "Ambulance B is 2.5 km away on an open highway and arrives twice as fast."),
+            ("Our Rule", "We run Dijkstra for every idle unit and pick the lowest real ETA."),
+        ],
+        accent=CORAL, heading_size=12.5, body_size=11.5
+    )
+
+    comp_right = add_card_text(
+        s6, Inches(6.83), Inches(3.22), Inches(5.85), Inches(2.7),
+        "PROVEN IN 499 SIMULATED TRIALS",
+        [
+            ("Changed the Winner", "In 19 out of 499 traffic tests, our smart picker beat naive distance."),
+            ("Combined Trip Scoring", "Checks: Ambulance -> Patient + Patient -> Right Hospital."),
+            ("Zero Double-Booking", "Database locks ensure two calls never grab the same ambulance."),
+        ],
+        accent=EMERALD, heading_size=12.5, body_size=11.5
+    )
+
+    b6 = add_takeaway_banner(
+        s6, Inches(0.65), Inches(6.15), Inches(12.03), Inches(0.75),
+        "KEY IDEA",
+        "Closest on the map isn't always fastest on the road. Our system always picks the ambulance that reaches the patient soonest.",
+        accent=CYAN
+    )
+
+    add_slide_transition(s6, "push_left")
+    add_entrance_animations(s6, [
+        (hdr6, "fade", 0, 350),
+        (k1, "zoom_in", 150, 420),
+        (k2, "zoom_in", 270, 420),
+        (k3, "zoom_in", 390, 420),
+        (comp_left, "slide_right", 520, 450),
+        (comp_right, "slide_left", 600, 450),
+        (b6, "fade", 750, 400),
+    ])
+    add_speaker_notes(s6, """
+Goal 2 is choosing the best ambulance. Instead of measuring a straight line on the map, we check real driving time on open roads.
+If a nearby ambulance is blocked by a closed road or heavy jam, our system automatically picks a slightly farther unit that can get there faster. Across 499 test scenarios, smart selection changed the winning ambulance 19 times.
+""")
+
+    # =========================================================================
+    # SLIDE 7: OBJECTIVE 3 — FASTEST ROUTE VIA DIJKSTRA'S ALGORITHM
+    # =========================================================================
+    s7 = prs.slides.add_slide(blank)
+    hdr7 = add_header(s7, "Objective 3: Finding the Fastest Route (Dijkstra's Algorithm)", "Goal 3  •  Shortest Path Routing", 7, accent=BLUE)
+
+    d_card = add_card_text(
+        s7, Inches(0.65), Inches(1.3), Inches(5.45), Inches(3.05),
+        "HOW DIJKSTRA WORKS (IN PLAIN WORDS)",
+        [
+            ("City as a Graph", "6 major Nandyal junctions connected by 9 two-way roads."),
+            ("Cost = Driving Time", "Each road's cost grows if there is traffic, rain, or flooding."),
+            ("Step-by-Step Search", "Explores quickest road hops outward—just like Google Maps."),
+            ("Route Inspector", "Shows the exact junction-by-junction path & ETA on screen."),
+        ],
+        accent=BLUE, heading_size=12.5, body_size=11.5
+    )
+
+    d_stat = add_card_text(
+        s7, Inches(0.65), Inches(4.55), Inches(5.45), Inches(2.35),
+        "BUILT FROM SCRATCH & SUPER FAST",
+        [
+            ("0.15 ms Average", "Computes all ambulance & hospital routes in under a millisecond."),
+            ("Two-Leg Trip", "Leg 1: Station -> Patient.  Leg 2: Patient -> Best Hospital."),
+            ("CSV Export", "One click downloads the full route log for hospital records."),
+        ],
+        accent=EMERALD, heading_size=12.5, body_size=11.5
+    )
+
+    map_img = add_screenshot_frame(
+        s7, "reports/gis_dispatch_map.png",
+        Inches(6.35), Inches(1.3), Inches(6.33), Inches(5.6),
+        caption="Live Leaflet GIS Map: Animated Ambulance Path & Route Inspector",
+        accent=BLUE
+    )
+
+    add_slide_transition(s7, "fade")
+    add_entrance_animations(s7, [
+        (hdr7, "fade", 0, 350),
+        (d_card, "float_up", 150, 450),
+        (d_stat, "float_up", 320, 450),
+        (map_img, "zoom_in", 420, 550),
+    ])
+    add_speaker_notes(s7, """
+Goal 3 is finding the quickest road path. We model Nandyal's road network as junctions and connecting streets, where each street has a travel-time weight.
+Our custom Dijkstra algorithm checks the fastest road hops in just 0.15 milliseconds and draws both legs of the trip—ambulance to patient, and patient to hospital—right on the live map.
+""")
+
+    # =========================================================================
+    # SLIDE 8: OBJECTIVE 4A — LIVE TRAFFIC & ROAD CLOSURES
+    # =========================================================================
+    s8 = prs.slides.add_slide(blank)
+    hdr8 = add_header(s8, "Objective 4A: Handling Traffic Jams & Road Closures Live", "Goal 4  •  Dynamic Road Conditions", 8, accent=AMBER)
+
+    t1 = add_card_text(
+        s8, Inches(0.65), Inches(1.3), Inches(3.85), Inches(2.7),
+        "1. LIVE TRAFFIC LEVELS",
+        [
+            ("Low Traffic (1.0x)", "Normal free-flowing speed."),
+            ("Medium Traffic (1.5x)", "Moderate city slowdown."),
+            ("Heavy Traffic (2.5x)", "Major congestion—route avoids it."),
+        ],
+        accent=AMBER, heading_size=12.5, body_size=11.5
+    )
+
+    t2 = add_card_text(
+        s8, Inches(4.74), Inches(1.3), Inches(3.85), Inches(2.7),
+        "2. INSTANT ROAD CLOSURES",
+        [
+            ("Mark Road Closed", "Accidents or construction block a street in 1 click."),
+            ("Removed from Graph", "Dijkstra treats closed edges as impassable walls."),
+            ("Zero Dead-Ends", "Never sends an ambulance onto a blocked road."),
+        ],
+        accent=CORAL, heading_size=12.5, body_size=11.5
+    )
+
+    t3 = add_card_text(
+        s8, Inches(8.83), Inches(1.3), Inches(3.85), Inches(2.7),
+        "3. MID-TRIP REROUTING",
+        [
+            ("Already Moving?", "If a road closes while en route, we don't panic."),
+            ("Anchor & Divert", "Locks onto the ambulance's current junction."),
+            ("New Detour Drawn", "Automatically switches to a clear alternate street."),
+        ],
+        accent=EMERALD, heading_size=12.5, body_size=11.5
+    )
+
+    flow8 = add_card_text(
+        s8, Inches(0.65), Inches(4.25), Inches(12.03), Inches(1.75),
+        "EXAMPLE IN ACTION: WHAT HAPPENS WHEN A ROAD CLOSES MID-RIDE?",
+        [
+            ("Before Closure", "Ambulance takes Junction 1 -> Junction 4 -> Junction 5 -> Hospital (2.8 min)."),
+            ("Road 4–5 Closes", "Operator marks Road 4–5 as Closed -> Graph immediately drops edge 4–5."),
+            ("Live Reroute", "System detects active trip on 4–5 and smoothly diverts via Junction 3 -> Hospital."),
+        ],
+        accent=CYAN, bg=BG_SUBCARD, heading_size=12.5, body_size=11.5
+    )
+
+    b8 = add_takeaway_banner(
+        s8, Inches(0.65), Inches(6.22), Inches(12.03), Inches(0.72),
+        "REAL IMPACT",
+        "Across 499 traffic & closure trials, live rerouting changed the route 25 times and cut average ETA by 6.5% (3.1m -> 2.9m).",
+        accent=EMERALD
+    )
+
+    add_slide_transition(s8, "push_left")
+    add_entrance_animations(s8, [
+        (hdr8, "fade", 0, 350),
+        (t1, "float_up", 150, 420),
+        (t2, "float_up", 280, 420),
+        (t3, "float_up", 410, 420),
+        (flow8, "slide_right", 560, 480),
+        (b8, "fade", 740, 400),
+    ])
+    add_speaker_notes(s8, """
+Goal 4 makes our routing react to the real world. Operators can toggle traffic between Low, Medium, and Heavy, or close a road completely due to an accident or construction.
+Even better, if a road closes while an ambulance is already driving, our live rerouting engine anchors the ambulance at its next junction and draws a clean detour automatically.
+""")
+
+    # =========================================================================
+    # SLIDE 9: OBJECTIVE 4B — WEATHER & RUSH-HOUR MULTIPLIERS
+    # =========================================================================
+    s9 = prs.slides.add_slide(blank)
+    hdr9 = add_header(s9, "Objective 4B: Weather & Rush-Hour Speed Adjustments", "Goal 4  •  Weather & Peak Traffic", 9, accent=AMBER)
+
+    # 4 Visual Weather Cards
+    weathers = [
+        ("CLEAR SKY", "1.0x", "Normal road speed. Baseline ETAs apply.", EMERALD),
+        ("HEAVY RAIN", "1.4x", "Wet roads add +40% travel time.", CYAN),
+        ("MONSOON / FLOOD", "2.2x", "Waterlogging more than doubles travel time!", CORAL),
+        ("RUSH HOUR", "1.3x", "Peak traffic stacks on top of weather.", AMBER),
     ]
-    for idx, (title, desc) in enumerate(acc_bullets):
-        p = tf_a.add_paragraph() if idx > 0 else tf_a.paragraphs[0]
-        if idx > 0:
-            p.space_after = Pt(8)
-            p.font.name = "Calibri"
-            p.font.size = Pt(9.5)
-            r1 = p.add_run()
-            r1.text = "✔  " + title + ": "
-            r1.font.bold = True
-            r1.font.color.rgb = WHITE
-            r2 = p.add_run()
-            r2.text = desc
-            r2.font.bold = False
-            r2.font.color.rgb = RGBColor(203, 213, 225)
+    w_cards = []
+    for i, (w_name, mult, w_desc, col) in enumerate(weathers):
+        x = Inches(0.65 + i * 3.1)
+        w_cards.append(add_kpi_card(s9, x, Inches(1.3), Inches(2.85), Inches(2.2), mult, w_name, w_desc, accent=col))
 
-    # Right: Future Roadmap Card (Dark theme)
-    c_fut = s15.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(6.8), Inches(1.55), Inches(5.7), Inches(4.55))
-    c_fut.fill.solid()
-    c_fut.fill.fore_color.rgb = NAVY_PANEL
-    c_fut.line.color.rgb = RGBColor(51, 65, 85)
-    c_fut.line.width = Pt(1)
+    w_left = add_card_text(
+        s9, Inches(0.65), Inches(3.78), Inches(5.85), Inches(2.15),
+        "AUTOMATIC FLOOD & ETA WARNINGS",
+        [
+            ("Instant Graph Update", "Switching to Flood updates every street weight in 1 click."),
+            ("Color-Coded Alerts", "Dashboard flashes flood ETA warnings so crews know delays."),
+            ("Re-Evaluate All Trips", "Active dispatches recalculate their arrival times immediately."),
+        ],
+        accent=CORAL, heading_size=12.5, body_size=11.5
+    )
 
-    tb_f = s15.shapes.add_textbox(Inches(7.05), Inches(1.75), Inches(5.2), Inches(4.15))
-    tf_f = tb_f.text_frame
-    tf_f.word_wrap = True
-    tf_f.margin_left = tf_f.margin_top = tf_f.margin_right = tf_f.margin_bottom = 0
-    p = tf_f.paragraphs[0]
-    p.text = "Future Engineering Extensions"
-    p.font.size = Pt(14.5)
-    p.font.bold = True
-    p.font.color.rgb = RGBColor(52, 211, 153)
-    p.space_after = Pt(10)
+    w_right = add_card_text(
+        s9, Inches(6.83), Inches(3.78), Inches(5.85), Inches(2.15),
+        "SIMPLE MATH BEHIND THE SCENES",
+        [
+            ("Base Road Time", "Say a road normally takes 2.0 minutes."),
+            ("Flood + Rush Hour", "2.0 min × 2.2 (Flood) × 1.3 (Rush Hour) = 5.72 minutes."),
+            ("Why It Helps", "Prevents giving false hope; picks drier/faster alternate roads."),
+        ],
+        accent=AMBER, heading_size=12.5, body_size=11.5
+    )
 
-    fut_bullets = [
-        ("Vehicle CAN Bus & IoT Telemetry", "Direct integration with ambulance onboard diagnostics (OBD-II/CAN bus) and real-time patient monitors for automated telemetry streaming."),
-        ("Live OpenStreetMap (OSM) Ingestion", "Dynamic ingestion of live municipal highway APIs and GPS traffic probes across regional road networks."),
-        ("Regional Mutual Aid Orchestration", "Expanding optimization engine across multi-city district boundaries for coordinated disaster and mass-casualty mutual aid."),
-        ("Hospital EHR Resource Mesh", "Automated HL7/FHIR integration with hospital electronic health record systems for instant ICU bed availability verification.")
-    ]
-    for idx, (title, desc) in enumerate(fut_bullets):
-        p = tf_f.add_paragraph() if idx > 0 else tf_f.paragraphs[0]
-        if idx > 0:
-            p.space_after = Pt(8)
-            p.font.name = "Calibri"
-            p.font.size = Pt(9.5)
-            r1 = p.add_run()
-            r1.text = "➜  " + title + ": "
-            r1.font.bold = True
-            r1.font.color.rgb = WHITE
-            r2 = p.add_run()
-            r2.text = desc
-            r2.font.bold = False
-            r2.font.color.rgb = RGBColor(203, 213, 225)
+    b9 = add_takeaway_banner(
+        s9, Inches(0.65), Inches(6.18), Inches(12.03), Inches(0.74),
+        "IN SIMPLE WORDS",
+        "Just like real driving slows down during a monsoon storm or 6 PM rush hour, our map scales road times automatically.",
+        accent=AMBER
+    )
 
-    # Bottom Thank You & GitHub bar
-    b_bar = s15.shapes.add_textbox(Inches(0.8), Inches(6.3), Inches(11.733), Inches(0.65))
-    b_tf = b_bar.text_frame
-    b_tf.margin_left = b_tf.margin_top = b_tf.margin_right = b_tf.margin_bottom = 0
-    p = b_tf.paragraphs[0]
-    p.text = "GitHub Repository: https://github.com/Irfans8896/ambulance-dispatch-optimizer"
-    p.font.size = Pt(11)
-    p.font.bold = True
-    p.font.color.rgb = RGBColor(56, 189, 248)
+    add_slide_transition(s9, "fade")
+    add_entrance_animations(s9, [
+        (hdr9, "fade", 0, 350),
+        (w_cards[0], "zoom_in", 150, 400),
+        (w_cards[1], "zoom_in", 270, 400),
+        (w_cards[2], "zoom_in", 390, 400),
+        (w_cards[3], "zoom_in", 510, 400),
+        (w_left, "slide_right", 650, 450),
+        (w_right, "slide_left", 650, 450),
+        (b9, "fade", 850, 400),
+    ])
+    add_speaker_notes(s9, """
+Road closures aren't the only delay—weather and rush hour matter too.
+Our system includes one-click weather modes: Clear, Rain at 1.4x, Monsoon Flood at 2.2x, plus a Rush Hour toggle at 1.3x.
+When flood conditions are turned on, every road weight updates instantly, flood warnings appear, and active trips recalculate realistic arrival times.
+""")
 
-    p2 = b_tf.add_paragraph()
-    p2.text = "Thank You!  •  Questions & Technical Discussion"
-    p2.font.size = Pt(13)
-    p2.font.bold = True
-    p2.font.color.rgb = WHITE
-    p2.space_before = Pt(2)
+    # =========================================================================
+    # SLIDE 10: OBJECTIVE 5A — CAPABILITY-AWARE HOSPITAL MATCHING
+    # =========================================================================
+    s10 = prs.slides.add_slide(blank)
+    hdr10 = add_header(s10, "Objective 5A: Choosing the Right Hospital (Not Just the Closest)", "Goal 5  •  Hospital Matching", 10, accent=EMERALD)
 
-    # Save outputs
-    output_path = "docs/AMBULANCE_DISPATCH_ROUTE_OPTIMIZER_PRESENTATION.pptx"
-    prs.save(output_path)
-    print(f"Successfully generated PowerPoint presentation at {output_path}")
+    h_left = add_card_text(
+        s10, Inches(0.65), Inches(1.3), Inches(5.85), Inches(3.2),
+        "3 THINGS CHECKED BEFORE ROUTING",
+        [
+            ("1. Medical Specialty", "Heart attack -> Cardiac ICU. Accident -> Trauma. Burns -> Burn Unit."),
+            ("2. Open ICU Beds", "Never sends a critical patient to a hospital with 0 free beds."),
+            ("3. Total Travel Time", "Balances hospital capability with shortest driving time."),
+        ],
+        accent=EMERALD, heading_size=13, body_size=12
+    )
 
+    h_right = add_card_text(
+        s10, Inches(6.83), Inches(1.3), Inches(5.85), Inches(3.2),
+        "4-TIER HOSPITAL NETWORK",
+        [
+            ("Tier 1 — Apex Multi-Specialty", "Handles Severity 4–5 Cardiac, Trauma & Critical ICU cases."),
+            ("Tier 2 — Regional Trauma & Burn", "Specialized emergency & surgical care."),
+            ("Tier 3 — Pediatric & Maternity", "Dedicated child & emergency maternity units."),
+            ("Tier 4 — Community Clinic", "Fast care for Severity 1–2 minor injuries (keeps ICUs free!)."),
+        ],
+        accent=CYAN, heading_size=13, body_size=11.5
+    )
+
+    surge_card = add_card_text(
+        s10, Inches(0.65), Inches(4.72), Inches(12.03), Inches(1.3),
+        "MASS-CASUALTY SAFETY NET: ADMIN SURGE",
+        [
+            ("What if all ICU beds fill up?", "One click on 'Admin Surge' expands emergency ICU capacity across hospitals and launches a reserve ambulance."),
+        ],
+        accent=CORAL, bg=BG_SUBCARD, heading_size=12, body_size=11.5
+    )
+
+    b10 = add_takeaway_banner(
+        s10, Inches(0.65), Inches(6.22), Inches(12.03), Inches(0.72),
+        "WHY IT MATTERS",
+        "Sending a cardiac patient to a clinic without a heart unit costs lives. Our matcher guarantees the right care on the first trip.",
+        accent=EMERALD
+    )
+
+    add_slide_transition(s10, "push_left")
+    add_entrance_animations(s10, [
+        (hdr10, "fade", 0, 350),
+        (h_left, "slide_right", 150, 480),
+        (h_right, "slide_left", 250, 480),
+        (surge_card, "float_up", 450, 450),
+        (b10, "fade", 620, 400),
+    ])
+    add_speaker_notes(s10, """
+Goal 5 ensures we don't just dump a patient at the closest building—we match them to the right hospital.
+Before routing, the system checks three things: does the hospital have the right specialty like Cardiac or Trauma, does it have an open ICU bed, and how fast can we drive there.
+And if all beds fill up during a disaster, Admin Surge expands ICU beds and activates a reserve ambulance.
+""")
+
+    # =========================================================================
+    # SLIDE 11: OBJECTIVE 5B — DRIVER VIEW & MID-TRIP ESCALATION
+    # =========================================================================
+    s11 = prs.slides.add_slide(blank)
+    hdr11 = add_header(s11, "Objective 5B: Live Driver Cockpit & Mid-Trip Updates", "Goal 5  •  Paramedic Workflow", 11, accent=EMERALD)
+
+    drv1 = add_card_text(
+        s11, Inches(0.65), Inches(1.3), Inches(7.2), Inches(2.5),
+        "DEDICATED PARAMEDIC DRIVER SCREEN",
+        [
+            ("Clean Mobile-First View", "Drivers see only their assigned patient, route, and hospital—zero clutter."),
+            ("Strict Role Security (RBAC)", "Drivers can't alter city traffic or other units; Admins manage the fleet."),
+            ("One-Tap Delivery", "Tapping 'Complete Delivery' frees the ambulance & checks the waiting queue."),
+        ],
+        accent=EMERALD, heading_size=12.5, body_size=11.5
+    )
+
+    drv2 = add_card_text(
+        s11, Inches(0.65), Inches(4.02), Inches(7.2), Inches(2.88),
+        "WHAT IF THE PATIENT GETS WORSE IN THE AMBULANCE?",
+        [
+            ("Escalate Severity Live", "Paramedic upgrades severity (e.g., Level 3 -> Level 5 Fatal) in 1 tap."),
+            ("Switch Hospital Mid-Ride", "If a closer clinic can't handle Level 5, driver switches to an Apex ICU."),
+            ("Automatic Reroute", "Map immediately recalculates the fastest path to the new hospital."),
+        ],
+        accent=CORAL, heading_size=12.5, body_size=11.5
+    )
+
+    drv_img = add_screenshot_frame(
+        s11, "reports/driver_hud.png",
+        Inches(8.1), Inches(1.3), Inches(4.58), Inches(5.6),
+        caption="Live Driver Cockpit: Severity Controls & Hospital Switch",
+        accent=EMERALD
+    )
+
+    add_slide_transition(s11, "fade")
+    add_entrance_animations(s11, [
+        (hdr11, "fade", 0, 350),
+        (drv1, "float_up", 150, 450),
+        (drv2, "float_up", 320, 450),
+        (drv_img, "zoom_in", 450, 550),
+    ])
+    add_speaker_notes(s11, """
+On the ambulance side, paramedics get their own clean Driver Cockpit.
+If a patient's condition suddenly worsens during the ride, the crew can tap to escalate severity to Level 5 and switch to a higher-tier ICU hospital mid-trip—and the route updates automatically.
+Once they arrive and tap Complete Delivery, the ambulance becomes free again.
+""")
+
+    # =========================================================================
+    # SLIDE 12: OBJECTIVE 6 — ACCIDENT HOTSPOT CLUSTERING (AI / ML)
+    # =========================================================================
+    s12 = prs.slides.add_slide(blank)
+    hdr12 = add_header(s12, "Objective 6: Finding Accident Hotspots with Machine Learning", "Goal 6  •  Demand Clustering", 12, accent=VIOLET)
+
+    c_left = add_card_text(
+        s12, Inches(0.65), Inches(1.3), Inches(5.45), Inches(2.65),
+        "WHY ANALYZE PAST CALLS?",
+        [
+            ("Spot Patterns", "Accidents aren't random—busy intersections repeat."),
+            ("DBSCAN Mode", "Finds natural high-density danger zones & ignores isolated outliers."),
+            ("K-Means Mode", "Splits the city into 4 clear zones for standby coverage."),
+        ],
+        accent=VIOLET, heading_size=12.5, body_size=11.5
+    )
+
+    c_bot = add_card_text(
+        s12, Inches(0.65), Inches(4.15), Inches(5.45), Inches(2.75),
+        "BUILT-IN VISUAL ANALYTICS",
+        [
+            ("Model Comparison", "Compare DBSCAN vs. K-Means side-by-side inside the app."),
+            ("Chart.js Graphs", "Shows peak emergency hours & severity breakdown clearly."),
+            ("Folium Heatmap", "Interactive color heatmap highlights high-risk streets."),
+        ],
+        accent=CYAN, heading_size=12.5, body_size=11.5
+    )
+
+    ana_img = add_screenshot_frame(
+        s12, "reports/demand_analytics.png",
+        Inches(6.35), Inches(1.3), Inches(6.33), Inches(5.6),
+        caption="Demand Intelligence: Hotspot Clusters & Peak-Hour Analytics",
+        accent=VIOLET
+    )
+
+    add_slide_transition(s12, "push_left")
+    add_entrance_animations(s12, [
+        (hdr12, "fade", 0, 350),
+        (c_left, "float_up", 150, 450),
+        (c_bot, "float_up", 320, 450),
+        (ana_img, "zoom_in", 420, 550),
+    ])
+    add_speaker_notes(s12, """
+Goal 6 uses machine learning to study past emergency calls and find where accidents happen most often.
+We support two clustering methods: DBSCAN to detect dense danger zones while ignoring random one-off calls, and K-Means to divide the city into four clean coverage zones.
+Dispatchers can view these clusters directly on the map alongside Chart.js graphs and heatmaps.
+""")
+
+    # =========================================================================
+    # SLIDE 13: OBJECTIVE 7 — STANDBY PRE-POSITIONING (HUNGARIAN ALGORITHM)
+    # =========================================================================
+    s13 = prs.slides.add_slide(blank)
+    hdr13 = add_header(s13, "Objective 7: Smart Standby Placement (Before Calls Happen)", "Goal 7  •  Hungarian Pre-Positioning", 13, accent=VIOLET)
+
+    k13_1 = add_kpi_card(s13, Inches(0.65), Inches(1.3), Inches(3.8), Inches(1.7), "47.4%", "Shorter Standby Distance", "Idle units sit much closer to likely emergencies", accent=EMERALD)
+    k13_2 = add_kpi_card(s13, Inches(4.75), Inches(1.3), Inches(3.8), Inches(1.7), "1-TO-1", "Optimal Pairing", "Hungarian algorithm matches each unit to a zone", accent=VIOLET)
+    k13_3 = add_kpi_card(s13, Inches(8.85), Inches(1.3), Inches(3.83), Inches(1.7), "10.6 ms", "Instant Fleet Plan", "Recomputes standby moves in milliseconds", accent=CYAN)
+
+    p_left = add_card_text(
+        s13, Inches(0.65), Inches(3.25), Inches(5.85), Inches(2.65),
+        "THE PROBLEM WITH RANDOM PARKING",
+        [
+            ("All Units at Base", "If every ambulance waits at one depot, far neighborhoods wait too long."),
+            ("Unbalanced Spread", "Two ambulances might accidentally cover the same street."),
+            ("Slow First Response", "Response time starts only after the call comes in."),
+        ],
+        accent=CORAL, heading_size=12.5, body_size=11.5
+    )
+
+    p_right = add_card_text(
+        s13, Inches(6.83), Inches(3.25), Inches(5.85), Inches(2.65),
+        "HOW HUNGARIAN MATCHING SOLVES IT",
+        [
+            ("Takes AI Hotspots", "Uses the top accident zones found in Goal 6."),
+            ("Matches Idle Units", "Finds the lowest-total-distance 1-to-1 assignment."),
+            ("Proactive Coverage", "Ambulances wait near hotspots before the 911/108 call rings."),
+        ],
+        accent=EMERALD, heading_size=12.5, body_size=11.5
+    )
+
+    b13 = add_takeaway_banner(
+        s13, Inches(0.65), Inches(6.15), Inches(12.03), Inches(0.75),
+        "SIMPLE ANALOGY",
+        "Just like ride-share apps send drivers toward busy areas before rush hour, our system parks idle ambulances near accident hotspots.",
+        accent=VIOLET
+    )
+
+    add_slide_transition(s13, "fade")
+    add_entrance_animations(s13, [
+        (hdr13, "fade", 0, 350),
+        (k13_1, "zoom_in", 150, 420),
+        (k13_2, "zoom_in", 270, 420),
+        (k13_3, "zoom_in", 390, 420),
+        (p_left, "slide_right", 520, 450),
+        (p_right, "slide_left", 600, 450),
+        (b13, "fade", 750, 400),
+    ])
+    add_speaker_notes(s13, """
+Goal 7 turns those hotspot predictions into action. Instead of leaving idle ambulances parked at one central base, we use the Hungarian algorithm to match each free ambulance one-to-one with a high-demand hotspot.
+Think of it like ride-sharing apps positioning drivers near busy areas ahead of time. This cuts standby response distance by 47.4 percent.
+""")
+
+    # =========================================================================
+    # SLIDE 14: OBJECTIVE 8 & VERIFIED PROOF (92 TESTS + BENCHMARKS)
+    # =========================================================================
+    s14 = prs.slides.add_slide(blank)
+    hdr14 = add_header(s14, "Objective 8 & Proof: Clean Design, 92 Tests & Real Benchmarks", "Goal 8  •  Verification & Quality", 14, accent=EMERALD)
+
+    v_top = add_card_text(
+        s14, Inches(0.65), Inches(1.3), Inches(5.45), Inches(2.65),
+        "CLEAN OBJECT-ORIENTED DESIGN",
+        [
+            ("Clear Models", "Ambulance, Hospital, Incident, RoadNetwork & DispatchEngine."),
+            ("Safe State Rules", "An ambulance can't jump straight from 'En Route' to 'Idle' by mistake."),
+            ("Easy to Extend", "New cities, roads, or hospitals plug in cleanly."),
+        ],
+        accent=CYAN, heading_size=12.5, body_size=11.5
+    )
+
+    v_bot = add_card_text(
+        s14, Inches(0.65), Inches(4.15), Inches(5.45), Inches(2.75),
+        "VERIFIED NUMBERS (MEASURED LIVE)",
+        [
+            ("92 / 92 Pytest Passed", "Zero failures across routing, weather, queue & clustering."),
+            ("0.15 ms Route Engine", "Average decision time across 300 benchmark runs."),
+            ("6.5% Faster ETA", "2.9 min vs. 3.1 min naive across 499 traffic & closure trials."),
+        ],
+        accent=EMERALD, heading_size=12.5, body_size=11.5
+    )
+
+    test_img = add_screenshot_frame(
+        s14, "reports/pytest_output.png",
+        Inches(6.35), Inches(1.3), Inches(6.33), Inches(5.6),
+        caption="Automated Pytest Suite: All 92 Tests Passing in ~5 Seconds",
+        accent=EMERALD
+    )
+
+    add_slide_transition(s14, "push_left")
+    add_entrance_animations(s14, [
+        (hdr14, "fade", 0, 350),
+        (v_top, "float_up", 150, 450),
+        (v_bot, "float_up", 320, 450),
+        (test_img, "zoom_in", 420, 550),
+    ])
+    add_speaker_notes(s14, """
+Finally, Goal 8 ensures the software is reliable and easy to maintain. We built clean object-oriented classes for ambulances, hospitals, roads, and incidents with strict state rules.
+Every feature is backed by 92 automated Pytest checks—all passing with zero errors—and live benchmarks showing 0.15 millisecond routing and 6.5 percent faster arrival times across 499 traffic trials.
+""")
+
+    # =========================================================================
+    # SLIDE 15: CONCLUSION & WHAT'S NEXT
+    # =========================================================================
+    s15 = prs.slides.add_slide(blank)
+    hdr15 = add_header(s15, "Summary & Future Roadmap", "Conclusion", 15, accent=CYAN)
+
+    sum_card = add_card_text(
+        s15, Inches(0.65), Inches(1.3), Inches(5.85), Inches(3.95),
+        "WHAT WE BUILT & PROVED",
+        [
+            ("All 8 Objectives Complete", "From 1-click call intake to AI standby placement."),
+            ("Real-Time & Resilient", "Handles rain, floods, rush hour, and sudden road closures."),
+            ("Hospital & Driver Ready", "Checks ICU beds + supports mid-trip severity escalations."),
+            ("Tested & Benchmarked", "92/92 tests passing • 0.15 ms routing • 47.4% closer standby."),
+        ],
+        accent=EMERALD, heading_size=13.5, body_size=12
+    )
+
+    fut_card = add_card_text(
+        s15, Inches(6.83), Inches(1.3), Inches(5.85), Inches(3.95),
+        "WHERE WE CAN TAKE THIS NEXT",
+        [
+            ("Live GPS & OpenStreetMap", "Plug in real city highway feeds and live ambulance GPS."),
+            ("Patient Vitals Streaming", "Send live ECG/oxygen data from the ambulance to the ER."),
+            ("Live Hospital Bed Sync", "Connect directly to hospital EHR systems for real-time beds."),
+            ("Multi-City Mutual Aid", "Coordinate backup ambulances across nearby districts."),
+        ],
+        accent=VIOLET, heading_size=13.5, body_size=12
+    )
+
+    thanks_banner = add_takeaway_banner(
+        s15, Inches(0.65), Inches(5.52), Inches(12.03), Inches(1.32),
+        "THANK YOU!  •  QUESTIONS?",
+        "GitHub: https://github.com/Irfans8896/ambulance-dispatch-optimizer   |   Live Demo Video & Full Docs Available in Repo",
+        accent=CYAN
+    )
+
+    add_slide_transition(s15, "fade")
+    add_entrance_animations(s15, [
+        (hdr15, "fade", 0, 350),
+        (sum_card, "slide_right", 150, 480),
+        (fut_card, "slide_left", 250, 480),
+        (thanks_banner, "zoom_in", 450, 500),
+    ])
+    add_speaker_notes(s15, """
+To wrap up: we delivered all eight objectives of Problem Statement 19 in a live, tested web application—combining fast Dijkstra routing, weather and closure adaptation, hospital ICU matching, AI hotspot clustering, and Hungarian pre-positioning.
+In the future, this same engine can plug directly into live city GPS feeds, ambulance IoT vitals, and hospital bed APIs.
+Thank you for listening—we are happy to take any questions!
+""")
+
+    # Save to both root and docs/
+    docs_path = "docs/AMBULANCE_DISPATCH_ROUTE_OPTIMIZER_PRESENTATION.pptx"
     root_path = "Ambulance_Dispatch_Route_Optimizer_Presentation.pptx"
+    prs.save(docs_path)
     prs.save(root_path)
-    print(f"Successfully saved root copy at {root_path}")
-    print(f"Total slides generated: {len(prs.slides)}")
+    print(f"Saved {docs_path} ({len(prs.slides)} slides)")
+    print(f"Saved {root_path} ({len(prs.slides)} slides)")
+
 
 if __name__ == "__main__":
     generate_powerpoint()
