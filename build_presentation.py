@@ -79,7 +79,7 @@ def add_entrance_animations(slide, groups):
     if not groups:
         return
 
-    nid = 2
+    nid = 5
     def next_id():
         nonlocal nid
         val = nid
@@ -87,6 +87,7 @@ def add_entrance_animations(slide, groups):
         return val
 
     par_blocks = []
+    seen_spids = set()
     build_items = []
 
     for g_idx, (targets, effect, delay_ms, dur_ms) in enumerate(groups):
@@ -100,7 +101,9 @@ def add_entrance_animations(slide, groups):
 
         for s_idx, shp in enumerate(shapes):
             spid = shp.shape_id
-            build_items.append(f'<p:bldP spid="{spid}" grpId="0"/>')
+            if spid not in seen_spids:
+                seen_spids.add(spid)
+                build_items.append(f'<p:bldP spid="{spid}" grpId="0"/>')
             c_id = next_id()
             s_id = next_id()
             e_id = next_id()
@@ -129,7 +132,7 @@ def add_entrance_animations(slide, groups):
 
             anim_body = (
                 f'<p:animEffect transition="in" filter="{filt}">'
-                f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}" fill="hold"/>'
+                f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}"/>'
                 f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
                 f'</p:animEffect>'
             )
@@ -146,17 +149,14 @@ def add_entrance_animations(slide, groups):
 
         par_blocks.extend(shape_pars)
 
-    grp_id = next_id()
-    outer_id = next_id()
-    seq_id = next_id()
     timing_xml = (
         f'<p:timing {nsdecls("p")}>'
         f'<p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
         f'<p:childTnLst><p:seq concurrent="1" nextAc="seek">'
-        f'<p:cTn id="{seq_id}" dur="indefinite" nodeType="mainSeq">'
-        f'<p:childTnLst><p:par><p:cTn id="{outer_id}" fill="hold">'
+        f'<p:cTn id="2" dur="indefinite" nodeType="mainSeq">'
+        f'<p:childTnLst><p:par><p:cTn id="3" fill="hold">'
         f'<p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>'
-        f'<p:childTnLst><p:par><p:cTn id="{grp_id}" fill="hold">'
+        f'<p:childTnLst><p:par><p:cTn id="4" fill="hold">'
         f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
         f'<p:childTnLst>{"".join(par_blocks)}</p:childTnLst>'
         f'</p:cTn></p:par></p:childTnLst>'
@@ -166,6 +166,7 @@ def add_entrance_animations(slide, groups):
         f'<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
         f'</p:seq></p:childTnLst>'
         f'</p:cTn></p:par></p:tnLst>'
+        f'<p:bldLst>{"".join(build_items)}</p:bldLst>'
         f'</p:timing>'
     )
     _insert_slide_xml_ordered(slide._element, parse_xml(timing_xml), "timing")
