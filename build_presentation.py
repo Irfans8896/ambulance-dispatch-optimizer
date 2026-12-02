@@ -35,141 +35,14 @@ FONT_BODY = "Avenir Next"
 # =============================================================================
 # OPENXML TRANSITIONS & SMOOTH ENTRANCE ANIMATIONS
 # =============================================================================
-def _insert_slide_xml_ordered(slide_elm, new_elm, tag_name):
-    """Insert <p:transition> or <p:timing> in ECMA-376 CT_Slide order:
-    cSld -> clrMapOvr -> transition -> timing -> extLst
-    """
-    for existing in list(slide_elm):
-        if existing.tag.endswith(f"}}{tag_name}"):
-            slide_elm.remove(existing)
-
-    after_tags = ["cSld", "clrMapOvr"]
-    if tag_name == "timing":
-        after_tags.append("transition")
-
-    insert_idx = 0
-    for idx, child in enumerate(list(slide_elm)):
-        local = child.tag.split("}")[-1]
-        if local in after_tags:
-            insert_idx = idx + 1
-    slide_elm.insert(insert_idx, new_elm)
-
-
 def add_slide_transition(slide, style="fade"):
-    """Attach a smooth native PowerPoint transition to the slide."""
-    if style == "push_left":
-        inner = '<p:push dir="l"/>'
-    elif style == "wipe_right":
-        inner = '<p:wipe dir="r"/>'
-    elif style == "cover_left":
-        inner = '<p:cover dir="l"/>'
-    else:
-        inner = '<p:fade thruBlk="0"/>'
-
-    xml = f'<p:transition {nsdecls("p")} spd="med">{inner}</p:transition>'
-    _insert_slide_xml_ordered(slide._element, parse_xml(xml), "transition")
+    """Transitions disabled for maximum cross-device compatibility."""
+    return
 
 
 def add_entrance_animations(slide, groups):
-    """Attach smooth staggered entrance animations (auto-play on slide open).
-
-    groups: list of (shape_or_list, effect, delay_ms, dur_ms)
-      effect: 'fade' | 'float_up' | 'slide_right' | 'slide_left' | 'wipe_right' | 'zoom_in'
-    """
-    if not groups:
-        return
-
-    nid = 5
-    def next_id():
-        nonlocal nid
-        val = nid
-        nid += 1
-        return val
-
-    par_blocks = []
-    seen_spids = set()
-    build_items = []
-
-    for g_idx, (targets, effect, delay_ms, dur_ms) in enumerate(groups):
-        shapes = targets if isinstance(targets, (list, tuple)) else [targets]
-        shapes = [s for s in shapes if s is not None]
-        if not shapes:
-            continue
-
-        node_type = "afterPrev" if g_idx == 0 else "withPrev"
-        shape_pars = []
-
-        for s_idx, shp in enumerate(shapes):
-            spid = shp.shape_id
-            if spid not in seen_spids:
-                seen_spids.add(spid)
-                build_items.append(f'<p:bldP spid="{spid}" grpId="0"/>')
-            c_id = next_id()
-            s_id = next_id()
-            e_id = next_id()
-
-            # Ensure shape starts hidden and becomes visible when effect begins
-            set_vis = (
-                f'<p:set><p:cBhvr><p:cTn id="{s_id}" dur="1" fill="hold">'
-                f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
-                f'</p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
-                f'<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>'
-                f'</p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>'
-            )
-
-            if effect == "wipe_right":
-                preset_id, preset_sub, filt = 22, 8, "wipe(right)"
-            elif effect == "float_up":
-                preset_id, preset_sub, filt = 22, 4, "wipe(up)"
-            elif effect == "slide_right":
-                preset_id, preset_sub, filt = 22, 8, "wipe(right)"
-            elif effect == "slide_left":
-                preset_id, preset_sub, filt = 22, 2, "wipe(left)"
-            elif effect == "zoom_in":
-                preset_id, preset_sub, filt = 10, 0, "dissolve"
-            else:  # fade
-                preset_id, preset_sub, filt = 10, 0, "fade"
-
-            anim_body = (
-                f'<p:animEffect transition="in" filter="{filt}">'
-                f'<p:cBhvr><p:cTn id="{e_id}" dur="{dur_ms}"/>'
-                f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
-                f'</p:animEffect>'
-            )
-
-            item_node_type = node_type if s_idx == 0 else "withPrev"
-            item_delay = delay_ms if s_idx == 0 else 0
-            shape_pars.append(
-                f'<p:par><p:cTn id="{c_id}" presetID="{preset_id}" presetClass="entr" presetSubtype="{preset_sub}" '
-                f'fill="hold" grpId="0" nodeType="{item_node_type}">'
-                f'<p:stCondLst><p:cond delay="{item_delay}"/></p:stCondLst>'
-                f'<p:childTnLst>{set_vis}{anim_body}</p:childTnLst>'
-                f'</p:cTn></p:par>'
-            )
-
-        par_blocks.extend(shape_pars)
-
-    timing_xml = (
-        f'<p:timing {nsdecls("p")}>'
-        f'<p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
-        f'<p:childTnLst><p:seq concurrent="1" nextAc="seek">'
-        f'<p:cTn id="2" dur="indefinite" nodeType="mainSeq">'
-        f'<p:childTnLst><p:par><p:cTn id="3" fill="hold">'
-        f'<p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>'
-        f'<p:childTnLst><p:par><p:cTn id="4" fill="hold">'
-        f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
-        f'<p:childTnLst>{"".join(par_blocks)}</p:childTnLst>'
-        f'</p:cTn></p:par></p:childTnLst>'
-        f'</p:cTn></p:par></p:childTnLst>'
-        f'</p:cTn>'
-        f'<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
-        f'<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
-        f'</p:seq></p:childTnLst>'
-        f'</p:cTn></p:par></p:tnLst>'
-        f'<p:bldLst>{"".join(build_items)}</p:bldLst>'
-        f'</p:timing>'
-    )
-    _insert_slide_xml_ordered(slide._element, parse_xml(timing_xml), "timing")
+    """Animations disabled for maximum cross-device compatibility."""
+    return
 
 
 # =============================================================================
