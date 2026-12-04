@@ -458,49 +458,48 @@ In simple words, our system helps emergency operators send the fastest available
     hdr2 = add_header(s2, "How Our System Saves Time: End-to-End Rescue Flow", "The Big Picture", 2, accent=CORAL)
 
     p_card = add_card_text(
-        s2, Inches(0.65), Inches(1.28), Inches(6.25), Inches(2.25),
-        "OLD WAY (SLOW & RISKY)",
+        s2, Inches(0.65), Inches(1.3), Inches(5.85), Inches(2.55),
+        "WITHOUT SMART DISPATCH (OLD WAY)",
         [
-            ("Straight-Line Guess", "Ignores traffic jams, floods, or closed streets."),
-            ("Blind Hospital Drop", "Hospital might be full or lack a Cardiac ICU."),
-            ("Random Parking", "Idle ambulances sit far from accident zones."),
+            ("Guesswork Picking", "Nearest straight-line ambulance may be stuck in traffic."),
+            ("Blind Routing", "Static maps ignore flooded or blocked city roads."),
+            ("Wrong Hospital", "Arriving at a full ER or one without a Cardiac ICU wastes time."),
+            ("Idle Waiting", "Empty ambulances sit randomly instead of near hotspots."),
         ],
-        accent=CORAL, heading_size=12.5, body_size=11.5
+        accent=CORAL, heading_size=13, body_size=11.5
     )
 
     s_card = add_card_text(
-        s2, Inches(0.65), Inches(3.72), Inches(6.25), Inches(2.28),
-        "OUR SMART WAY (FAST & SAFE)",
+        s2, Inches(6.83), Inches(1.3), Inches(5.85), Inches(2.55),
+        "WITH OUR OPTIMIZER (SMART WAY)",
         [
-            ("Real Road Time", "Checks live traffic, rain/floods, and road closures."),
-            ("Right Hospital Bed", "Confirms open specialist ICU bed before driving."),
-            ("AI Standby Placement", "Parks idle units near hotspots before calls arrive."),
+            ("True Travel Time", "Picks the ambulance that arrives fastest by actual road."),
+            ("Live Weather & Closures", "Avoids closed streets and adjusts ETAs for rain or flood."),
+            ("Hospital Bed Check", "Matches patient severity to a hospital with open specialist beds."),
+            ("AI Pre-Positioning", "Places free ambulances near past accident zones before calls arrive."),
         ],
-        accent=EMERALD, heading_size=12.5, body_size=11.5
+        accent=EMERALD, heading_size=13, body_size=11.5
     )
+
+    steps = [
+        ("STEP 1", "Call Arrives", "Pin location & set urgency (1 to 5)", CORAL),
+        ("STEP 2", "Pick Ambulance", "Find fastest free unit on road", CYAN),
+        ("STEP 3", "Find Best Route", "Skip blocked & flooded streets", AMBER),
+        ("STEP 4", "Reach Right ICU", "Confirm bed & guide driver live", EMERALD),
+    ]
+    for i, (st, ttl, sub, col) in enumerate(steps):
+        x = Inches(0.65 + i * 3.1)
+        add_card_text(
+            s2, x, Inches(4.15), Inches(2.85), Inches(1.85),
+            st, [(ttl, sub)], accent=col, bg=BG_SUBCARD, heading_size=10.5, body_size=11
+        )
 
     banner2 = add_takeaway_banner(
-        s2, Inches(0.65), Inches(6.18), Inches(6.25), Inches(0.75),
-        "IN SHORT",
-        "Emergency GPS + Hospital Bed Checker + Fleet Planner in one.",
+        s2, Inches(0.65), Inches(6.22), Inches(12.03), Inches(0.72),
+        "SIMPLE SUMMARY",
+        "Instead of guessing by distance, our app acts like an emergency GPS + hospital matcher + fleet planner in one screen.",
         accent=CYAN
     )
-
-    # Side-by-Side Vertical Flowchart on the Right
-    add_card(s2, Inches(7.2), Inches(1.28), Inches(5.48), Inches(5.65), bg=BG_ELEVATED, accent_top=CYAN)
-    add_flow_box(s2, Inches(7.55), Inches(1.52), Inches(4.78), Inches(0.76), "1. Emergency Call Comes In", "Pin street + Urgency (1 to 5)", accent=CORAL)
-    add_flow_arrow(s2, Inches(9.8), Inches(2.33), Inches(0.28), Inches(0.28), "down", color=CYAN)
-    add_flow_diamond(s2, Inches(8.55), Inches(2.65), Inches(2.78), Inches(1.12), "Any Free\nAmbulance?", accent=AMBER)
-
-    # YES (left) & NO (right) branches
-    add_flow_arrow(s2, Inches(8.35), Inches(3.84), Inches(0.26), Inches(0.32), "down", label="YES", color=EMERALD)
-    add_flow_box(s2, Inches(7.42), Inches(4.22), Inches(2.15), Inches(0.92), "2. Pick Fastest", "Lowest real road ETA", accent=CYAN)
-
-    add_flow_arrow(s2, Inches(11.12), Inches(3.84), Inches(0.26), Inches(0.32), "down", label="NO", color=CORAL)
-    add_flow_box(s2, Inches(10.22), Inches(4.22), Inches(2.22), Inches(0.92), "Priority Queue", "Level 5 goes first", accent=CORAL)
-
-    add_flow_arrow(s2, Inches(8.35), Inches(5.19), Inches(0.26), Inches(0.26), "down", color=BLUE)
-    add_flow_box(s2, Inches(7.55), Inches(5.5), Inches(4.78), Inches(1.18), "3. Best Route  ->  4. Right Hospital ICU", "Skip blocked/flooded roads & confirm open ICU bed", accent=EMERALD)
 
     add_speaker_notes(s2, """
 To explain why we built this: in normal manual dispatch, operators often pick whichever ambulance looks closest on a map, without knowing about road closures, rain, or whether the nearest hospital actually has an ICU bed free.
@@ -713,54 +712,61 @@ Our custom Dijkstra algorithm checks the fastest road hops in just 0.15 millisec
 """)
 
     # =========================================================================
-    # SLIDE 8: OBJECTIVE 4A — LIVE TRAFFIC & ROAD CLOSURES (SIDE FLOWCHART)
+    # SLIDE 8: OBJECTIVE 4A — LIVE TRAFFIC & ROAD CLOSURES
     # =========================================================================
     s8 = prs.slides.add_slide(blank)
     hdr8 = add_header(s8, "Objective 4A: Handling Traffic Jams & Road Closures Live", "Goal 4  •  Dynamic Road Conditions", 8, accent=AMBER)
 
     t1 = add_card_text(
-        s8, Inches(0.65), Inches(1.28), Inches(6.25), Inches(2.25),
-        "1. LIVE TRAFFIC MULTIPLIERS",
+        s8, Inches(0.65), Inches(1.3), Inches(3.85), Inches(2.7),
+        "1. LIVE TRAFFIC LEVELS",
         [
-            ("Low Traffic (1.0x)", "Normal open-road driving speed."),
+            ("Low Traffic (1.0x)", "Normal free-flowing speed."),
             ("Medium Traffic (1.5x)", "Moderate city slowdown."),
-            ("Heavy Traffic (2.5x)", "Major jam—router avoids this street."),
+            ("Heavy Traffic (2.5x)", "Major congestion—route avoids it."),
         ],
         accent=AMBER, heading_size=12.5, body_size=11.5
     )
 
     t2 = add_card_text(
-        s8, Inches(0.65), Inches(3.72), Inches(6.25), Inches(2.28),
-        "2. INSTANT CLOSURES & REROUTING",
+        s8, Inches(4.74), Inches(1.3), Inches(3.85), Inches(2.7),
+        "2. INSTANT ROAD CLOSURES",
         [
-            ("1-Click Road Closure", "Drops blocked streets from the graph immediately."),
-            ("Zero Dead-Ends", "Never sends an ambulance onto a closed road."),
-            ("Mid-Trip Detour", "Anchors moving units at current junction & reroutes live."),
+            ("Mark Road Closed", "Accidents or construction block a street in 1 click."),
+            ("Removed from Graph", "Dijkstra treats closed edges as impassable walls."),
+            ("Zero Dead-Ends", "Never sends an ambulance onto a blocked road."),
         ],
         accent=CORAL, heading_size=12.5, body_size=11.5
     )
 
-    b8 = add_takeaway_banner(
-        s8, Inches(0.65), Inches(6.18), Inches(6.25), Inches(0.75),
-        "499 TRIALS",
-        "Changed route 25 times • 6.5% faster ETA (3.1m -> 2.9m).",
-        accent=EMERALD
+    t3 = add_card_text(
+        s8, Inches(8.83), Inches(1.3), Inches(3.85), Inches(2.7),
+        "3. MID-TRIP REROUTING",
+        [
+            ("Already Moving?", "If a road closes while en route, we don't panic."),
+            ("Anchor & Divert", "Locks onto the ambulance's current junction."),
+            ("New Detour Drawn", "Automatically switches to a clear alternate street."),
+        ],
+        accent=EMERALD, heading_size=12.5, body_size=11.5
     )
 
-    # Side-by-Side Mid-Trip Rerouting Flowchart on the Right
-    add_card(s8, Inches(7.2), Inches(1.28), Inches(5.48), Inches(5.65), bg=BG_ELEVATED, accent_top=AMBER)
-    add_flow_box(s8, Inches(7.55), Inches(1.52), Inches(4.78), Inches(0.76), "Ambulance En Route", "Driving along planned shortest path", accent=CYAN)
-    add_flow_arrow(s8, Inches(9.8), Inches(2.33), Inches(0.28), Inches(0.28), "down", color=CYAN)
-    add_flow_diamond(s8, Inches(8.55), Inches(2.65), Inches(2.78), Inches(1.12), "Road Ahead\nClosed?", accent=AMBER)
+    flow8 = add_card_text(
+        s8, Inches(0.65), Inches(4.25), Inches(12.03), Inches(1.75),
+        "EXAMPLE IN ACTION: WHAT HAPPENS WHEN A ROAD CLOSES MID-RIDE?",
+        [
+            ("Before Closure", "Ambulance takes Junction 1 -> Junction 4 -> Junction 5 -> Hospital (2.8 min)."),
+            ("Road 4–5 Closes", "Operator marks Road 4–5 as Closed -> Graph immediately drops edge 4–5."),
+            ("Live Reroute", "System detects active trip on 4–5 and smoothly diverts via Junction 3 -> Hospital."),
+        ],
+        accent=CYAN, bg=BG_SUBCARD, heading_size=12.5, body_size=11.5
+    )
 
-    add_flow_arrow(s8, Inches(8.35), Inches(3.84), Inches(0.26), Inches(0.32), "down", label="NO", color=EMERALD)
-    add_flow_box(s8, Inches(7.42), Inches(4.22), Inches(2.15), Inches(0.92), "Keep Going", "Continue current path", accent=EMERALD)
-
-    add_flow_arrow(s8, Inches(11.12), Inches(3.84), Inches(0.26), Inches(0.32), "down", label="YES", color=CORAL)
-    add_flow_box(s8, Inches(10.22), Inches(4.22), Inches(2.22), Inches(0.92), "Lock & Drop Edge", "Anchor node, remove road", accent=CORAL)
-
-    add_flow_arrow(s8, Inches(11.12), Inches(5.19), Inches(0.26), Inches(0.26), "down", color=EMERALD)
-    add_flow_box(s8, Inches(7.55), Inches(5.5), Inches(4.78), Inches(1.18), "Run Dijkstra Again -> New Detour", "Draws clear alternate route on GIS map immediately", accent=EMERALD)
+    b8 = add_takeaway_banner(
+        s8, Inches(0.65), Inches(6.22), Inches(12.03), Inches(0.72),
+        "REAL IMPACT",
+        "Across 499 traffic & closure trials, live rerouting changed the route 25 times and cut average ETA by 6.5% (3.1m -> 2.9m).",
+        accent=EMERALD
+    )
 
     add_speaker_notes(s8, """
 Goal 4 makes our routing react to the real world. Operators can toggle traffic between Low, Medium, and Heavy, or close a road completely due to an accident or construction.
@@ -821,54 +827,49 @@ When flood conditions are turned on, every road weight updates instantly, flood 
 """)
 
     # =========================================================================
-    # SLIDE 10: OBJECTIVE 5A — HOSPITAL MATCHING (SIDE FLOWCHART)
+    # SLIDE 10: OBJECTIVE 5A — CAPABILITY-AWARE HOSPITAL MATCHING
     # =========================================================================
     s10 = prs.slides.add_slide(blank)
     hdr10 = add_header(s10, "Objective 5A: Choosing the Right Hospital (Not Just the Closest)", "Goal 5  •  Hospital Matching", 10, accent=EMERALD)
 
     h_left = add_card_text(
-        s10, Inches(0.65), Inches(1.28), Inches(6.25), Inches(2.25),
+        s10, Inches(0.65), Inches(1.3), Inches(5.85), Inches(3.2),
         "3 THINGS CHECKED BEFORE ROUTING",
         [
-            ("1. Medical Specialty", "Heart attack -> Cardiac ICU. Trauma -> Trauma ER."),
-            ("2. Open ICU Beds", "Never sends critical patients to a full hospital."),
-            ("3. Shortest Drive", "Picks the fastest capable hospital on the map."),
+            ("1. Medical Specialty", "Heart attack -> Cardiac ICU. Accident -> Trauma. Burns -> Burn Unit."),
+            ("2. Open ICU Beds", "Never sends a critical patient to a hospital with 0 free beds."),
+            ("3. Total Travel Time", "Balances hospital capability with shortest driving time."),
         ],
-        accent=EMERALD, heading_size=12.5, body_size=11.5
+        accent=EMERALD, heading_size=13, body_size=12
     )
 
     h_right = add_card_text(
-        s10, Inches(0.65), Inches(3.72), Inches(6.25), Inches(2.28),
+        s10, Inches(6.83), Inches(1.3), Inches(5.85), Inches(3.2),
         "4-TIER HOSPITAL NETWORK",
         [
-            ("Tier 1 — Apex ICU", "Reserved for Severity 4–5 Cardiac & Critical cases."),
-            ("Tier 2 & 3 — Trauma / Pediatric", "Specialized surgical, burn & child units."),
-            ("Tier 4 — Community Clinic", "Treats minor Severity 1–2 cases (keeps ICUs free!)."),
+            ("Tier 1 — Apex Multi-Specialty", "Handles Severity 4–5 Cardiac, Trauma & Critical ICU cases."),
+            ("Tier 2 — Regional Trauma & Burn", "Specialized emergency & surgical care."),
+            ("Tier 3 — Pediatric & Maternity", "Dedicated child & emergency maternity units."),
+            ("Tier 4 — Community Clinic", "Fast care for Severity 1–2 minor injuries (keeps ICUs free!)."),
         ],
-        accent=CYAN, heading_size=12.5, body_size=11.5
+        accent=CYAN, heading_size=13, body_size=11.5
+    )
+
+    surge_card = add_card_text(
+        s10, Inches(0.65), Inches(4.72), Inches(12.03), Inches(1.3),
+        "MASS-CASUALTY SAFETY NET: ADMIN SURGE",
+        [
+            ("What if all ICU beds fill up?", "One click on 'Admin Surge' expands emergency ICU capacity across hospitals and launches a reserve ambulance."),
+        ],
+        accent=CORAL, bg=BG_SUBCARD, heading_size=12, body_size=11.5
     )
 
     b10 = add_takeaway_banner(
-        s10, Inches(0.65), Inches(6.18), Inches(6.25), Inches(0.75),
-        "IN SHORT",
-        "Right care on the first trip—no wasted transfers.",
+        s10, Inches(0.65), Inches(6.22), Inches(12.03), Inches(0.72),
+        "WHY IT MATTERS",
+        "Sending a cardiac patient to a clinic without a heart unit costs lives. Our matcher guarantees the right care on the first trip.",
         accent=EMERALD
     )
-
-    # Side-by-Side Hospital Decision Flowchart on the Right
-    add_card(s10, Inches(7.2), Inches(1.28), Inches(5.48), Inches(5.65), bg=BG_ELEVATED, accent_top=EMERALD)
-    add_flow_box(s10, Inches(7.55), Inches(1.52), Inches(4.78), Inches(0.76), "1. Check Injury & Severity (1–5)", "Filter hospitals with needed specialty", accent=CYAN)
-    add_flow_arrow(s10, Inches(9.8), Inches(2.33), Inches(0.28), Inches(0.28), "down", color=CYAN)
-    add_flow_diamond(s10, Inches(8.55), Inches(2.65), Inches(2.78), Inches(1.12), "Free ICU\nBed Open?", accent=AMBER)
-
-    add_flow_arrow(s10, Inches(8.35), Inches(3.84), Inches(0.26), Inches(0.32), "down", label="YES", color=EMERALD)
-    add_flow_box(s10, Inches(7.42), Inches(4.22), Inches(2.15), Inches(0.92), "2. Pick Fastest", "Shortest drive to ICU", accent=EMERALD)
-
-    add_flow_arrow(s10, Inches(11.12), Inches(3.84), Inches(0.26), Inches(0.32), "down", label="NO", color=CORAL)
-    add_flow_box(s10, Inches(10.22), Inches(4.22), Inches(2.22), Inches(0.92), "Admin Surge", "Add ICU beds + reserve", accent=CORAL)
-
-    add_flow_arrow(s10, Inches(9.8), Inches(5.19), Inches(0.26), Inches(0.26), "down", color=EMERALD)
-    add_flow_box(s10, Inches(7.55), Inches(5.5), Inches(4.78), Inches(1.18), "3. Reserve Bed & Guide Driver", "Locks ICU bed + shows route on Driver Cockpit", accent=EMERALD)
 
     add_speaker_notes(s10, """
 Goal 5 ensures we don't just dump a patient at the closest building—we match them to the right hospital.
@@ -1043,41 +1044,58 @@ Every feature is backed by 92 automated Pytest checks—all passing with zero er
 """)
 
     # =========================================================================
-    # SLIDE 15: CONCLUSION & WHAT'S NEXT
+    # SLIDE 15: COMPLETE PROJECT FLOWCHART, SUMMARY & FUTURE ROADMAP
     # =========================================================================
     s15 = prs.slides.add_slide(blank)
-    hdr15 = add_header(s15, "Summary & Future Roadmap", "Conclusion", 15, accent=CYAN)
+    hdr15 = add_header(s15, "Complete Project Flow, Summary & What's Next", "Conclusion  •  End-to-End Flow", 15, accent=CYAN)
 
     sum_card = add_card_text(
-        s15, Inches(0.65), Inches(1.3), Inches(5.85), Inches(3.95),
+        s15, Inches(0.65), Inches(1.28), Inches(5.55), Inches(2.4),
         "WHAT WE BUILT & PROVED",
         [
-            ("All 8 Objectives Complete", "From 1-click call intake to AI standby placement."),
-            ("Real-Time & Resilient", "Handles rain, floods, rush hour, and sudden road closures."),
-            ("Hospital & Driver Ready", "Checks ICU beds + supports mid-trip severity escalations."),
-            ("Tested & Benchmarked", "92/92 tests passing • 0.15 ms routing • 47.4% closer standby."),
+            ("All 8 Objectives Complete", "Call intake, routing, weather, ICU & AI standby."),
+            ("Verified Live", "92/92 Pytest passed • 0.15 ms Dijkstra • 6.5% faster."),
+            ("Smart Standby", "47.4% shorter distance via Hungarian matching."),
         ],
-        accent=EMERALD, heading_size=13.5, body_size=12
+        accent=EMERALD, heading_size=12.5, body_size=11
     )
 
     fut_card = add_card_text(
-        s15, Inches(6.83), Inches(1.3), Inches(5.85), Inches(3.95),
+        s15, Inches(0.65), Inches(3.85), Inches(5.55), Inches(2.15),
         "WHERE WE CAN TAKE THIS NEXT",
         [
-            ("Live GPS & OpenStreetMap", "Plug in real city highway feeds and live ambulance GPS."),
-            ("Patient Vitals Streaming", "Send live ECG/oxygen data from the ambulance to the ER."),
-            ("Live Hospital Bed Sync", "Connect directly to hospital EHR systems for real-time beds."),
-            ("Multi-City Mutual Aid", "Coordinate backup ambulances across nearby districts."),
+            ("Live GPS & OpenStreetMap", "Real-time city traffic & ambulance GPS."),
+            ("IoT Vitals & Hospital EHR", "Live ECG streaming & real-time ICU bed sync."),
+            ("Multi-City Mutual Aid", "Coordinate backup units across districts."),
         ],
-        accent=VIOLET, heading_size=13.5, body_size=12
+        accent=VIOLET, heading_size=12.5, body_size=11
     )
 
     thanks_banner = add_takeaway_banner(
-        s15, Inches(0.65), Inches(5.52), Inches(12.03), Inches(1.32),
-        "THANK YOU!  •  QUESTIONS?",
-        "GitHub: https://github.com/Irfans8896/ambulance-dispatch-optimizer   |   Live Demo Video & Full Docs Available in Repo",
+        s15, Inches(0.65), Inches(6.18), Inches(5.55), Inches(0.75),
+        "THANK YOU!",
+        "github.com/Irfans8896/ambulance-dispatch-optimizer",
         accent=CYAN
     )
+
+    # ONE COMPLETE END-TO-END PROJECT FLOWCHART (Right Half)
+    add_card(s15, Inches(6.48), Inches(1.28), Inches(6.2), Inches(5.65), bg=BG_ELEVATED, accent_top=CYAN)
+
+    add_flow_box(s15, Inches(6.78), Inches(1.46), Inches(5.6), Inches(0.62), "1. Emergency Call & Triage (Goal 1)", "Pin location + Severity (1–5) + Injury Type", accent=CORAL)
+    add_flow_arrow(s15, Inches(9.44), Inches(2.12), Inches(0.28), Inches(0.22), "down", color=CYAN)
+
+    add_flow_diamond(s15, Inches(8.18), Inches(2.38), Inches(2.8), Inches(0.92), "Free Unit &\nICU Bed?", accent=AMBER)
+    add_flow_arrow(s15, Inches(7.88), Inches(3.34), Inches(0.24), Inches(0.26), "down", label="YES", color=EMERALD)
+    add_flow_box(s15, Inches(6.75), Inches(3.64), Inches(2.6), Inches(0.76), "2. Pick Fastest Unit", "Lowest road ETA (Goal 2)", accent=CYAN)
+
+    add_flow_arrow(s15, Inches(11.08), Inches(3.34), Inches(0.24), Inches(0.26), "down", label="NO", color=CORAL)
+    add_flow_box(s15, Inches(9.75), Inches(3.64), Inches(2.65), Inches(0.76), "Queue / Admin Surge", "Priority list + reserve unit", accent=CORAL)
+
+    add_flow_arrow(s15, Inches(9.44), Inches(4.45), Inches(0.28), Inches(0.22), "down", color=BLUE)
+    add_flow_box(s15, Inches(6.78), Inches(4.71), Inches(5.6), Inches(0.68), "3. Dijkstra Route + Weather & Detours (Goals 3 & 4)", "0.15 ms shortest path • Traffic/Flood scaling • Live reroute", accent=BLUE)
+
+    add_flow_arrow(s15, Inches(9.44), Inches(5.43), Inches(0.28), Inches(0.22), "down", color=EMERALD)
+    add_flow_box(s15, Inches(6.78), Inches(5.69), Inches(5.6), Inches(1.05), "4. Right Hospital -> Driver HUD -> AI Standby (Goals 5–8)", "ICU match + Driver updates -> DBSCAN/K-Means + Hungarian (-47.4%)", accent=EMERALD)
 
     add_speaker_notes(s15, """
 To wrap up: we delivered all eight objectives of Problem Statement 19 in a live, tested web application—combining fast Dijkstra routing, weather and closure adaptation, hospital ICU matching, AI hotspot clustering, and Hungarian pre-positioning.
